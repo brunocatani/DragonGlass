@@ -1,0 +1,20 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "fast",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build-fast",
+      "environment": {
+        "TEMP": "${sourceDir}/local/temp",
+        "TMP": "${sourceDir}/local/temp"
+      },
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Release",
+        "CMAKE_CXX_FLAGS": "/EHsc /MP2",
+        "CMAKE_INTERPROCEDURAL_OPTIMIZATION": false
+      }
+    }
+  ]
+}
