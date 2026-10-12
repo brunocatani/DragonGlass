@@ -50,8 +50,9 @@ void onMessage(F4SE::MessagingInterface::Message* message) noexcept {
                 const std::unique_ptr<wchar_t,decltype(&CoTaskMemFree)> owned(known,&CoTaskMemFree);
                 const auto directory=std::filesystem::path(owned.get())/"My Games"/"Fallout4VR"/"Mods_Config"/"DG_dialogue";
                 const auto path=directory/"DG_dialogue.ini";
-                dg::configurePanel(dg::loadPanelSettings(path));
-                spdlog::info("Panel placement loaded from {}",path.string());
+                const auto settings=dg::loadPanelSettings(path);
+                dg::configurePanel(settings);
+                spdlog::info("Dialogue settings loaded from {}; leave radius={}m",path.string(),settings.leaveDistanceMeters);
             } catch (const std::exception& error) {
                 spdlog::error("Panel settings unavailable; using defaults: {}",error.what());
             }
@@ -88,7 +89,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadIn
         serialization->SetUniqueID(0x4c444744);
         serialization->SetSaveCallback(save);serialization->SetLoadCallback(load);serialization->SetRevertCallback(revert);
         if (!dg::native::installHooks()) return false;
-        spdlog::info("Load complete: native boundaries guarded; radius full-exit=10m; focused conversation ownership");
+        spdlog::info("Load complete: native boundaries guarded; configured radius full-exit; focused conversation ownership");
         return true;
     } catch(const std::exception& error) {spdlog::error("Dialogue load failed: {}",error.what());return false;}
     catch(...) {return false;}

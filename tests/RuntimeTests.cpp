@@ -41,6 +41,8 @@ std::map<std::uint64_t,Panel> panels;
 std::uint64_t focus{};
 bool retireBusy{},providerReady{true},resumeFailure{},leaveFailure{},presentationFailure{},serviceBeforePose{};
 bool deferEntry{},busyEntry{};
+bool detachedCurrent{};
+float lastEntryRadius{},lastDiscoveryRadius{};
 unsigned beginCount{};
 std::optional<dg::Selection> clicked;
 std::optional<dg::SkipRequest> skipClicked;
@@ -66,7 +68,15 @@ void setPresentationReady(bool) noexcept {}
 void releasePresentation(std::uint32_t scene) noexcept {if(fixture::presentedScene==scene)fixture::presentedScene=0;}
 EntryDiagnostic entryDiagnostic() {return {.playerScene=fixture::current,.presentedScene=fixture::presentedScene};}
 bool entryPending() noexcept {return fixture::pendingScene!=0;}
-bool completeEntry(bool providerReady) {
+void detachReassertedPause() {
+    const auto scene=fixture::scenes.find(fixture::current);
+    if (detachedParkedContext(fixture::current,scene!=fixture::scenes.end() && scene->second.parked,
+        fixture::detachedCurrent?0u:1u,!fixture::detachedCurrent,fixture::presentedScene,fixture::pendingScene!=0)) {
+        fixture::current=0;fixture::detachedCurrent=false;
+    }
+}
+bool completeEntry(bool providerReady,float leaveDistanceMeters) {
+    fixture::lastEntryRadius=leaveDistanceMeters;detachReassertedPause();
     if(!providerReady){fixture::pendingScene=0;return false;}
     if(fixture::current)return true;
     if(!fixture::pendingScene || fixture::deferEntry)return false;
@@ -80,7 +90,7 @@ std::optional<Observation> observe(const Identity& id) {
     if (found->second.parked) value.stage=Stage::Suspended;
     return value;
 }
-std::optional<Observation> observeCurrent() {return observe({.sceneId=fixture::current});}
+std::optional<Observation> observeCurrent() {return fixture::detachedCurrent?std::nullopt:observe({.sceneId=fixture::current});}
 ReadResult inspect(const Identity& id) {
     const auto observed=observe(id);
     if (!observed) return {ReadStage::Scene,{}};
@@ -110,18 +120,20 @@ bool serviceCurrent(const Identity& id,bool) {
 void setOwnedPause(std::uint32_t scene,bool paused) noexcept {
     if (const auto it=fixture::scenes.find(scene);it!=fixture::scenes.end()) it->second.parked=paused;
 }
-void resetOwnedPauses() noexcept {for(auto& [id,value]:fixture::scenes) value.parked=false;fixture::presentedScene=0;fixture::pendingScene=0;}
+void resetOwnedPauses() noexcept {for(auto& [id,value]:fixture::scenes) value.parked=false;fixture::presentedScene=0;fixture::pendingScene=0;fixture::detachedCurrent=false;}
 bool suspend(const Identity& id) {
     auto& scene=fixture::scenes.at(id.sceneId);
     if (fixture::current!=id.sceneId || scene.observation.stage!=Stage::Waiting) return false;
     fixture::suspends.push_back(id.sceneId);scene.parked=true;fixture::current=0;releasePresentation(id.sceneId);return true;
 }
 bool resume(const Identity& id) {
+    detachReassertedPause();
     auto& scene=fixture::scenes.at(id.sceneId);
     if (fixture::resumeFailure || fixture::current || !scene.valid) return false;
     fixture::resumes.push_back(id.sceneId);scene.parked=false;fixture::current=id.sceneId;fixture::presentedScene=id.sceneId;return true;
 }
 bool leave(const Identity& id) {
+    detachReassertedPause();
     if(fixture::leaveFailure || (fixture::current && fixture::current!=id.sceneId)) return false;
     if(!fixture::current && !fixture::scenes.at(id.sceneId).parked) return false;
     fixture::exits.push_back(id.sceneId);fixture::scenes.at(id.sceneId).valid=false;fixture::current=0;return true;
@@ -131,7 +143,10 @@ bool completeStop(const Identity& id) {
     if(fixture::current && fixture::current!=id.sceneId)return false;
     fixture::current=id.sceneId;return leave(id);
 }
-std::optional<std::uint32_t> nearbyCandidate(std::size_t&) {return fixture::candidate?std::optional(fixture::candidate):std::nullopt;}
+std::optional<std::uint32_t> nearbyCandidate(std::size_t&,float leaveDistanceMeters) {
+    fixture::lastDiscoveryRadius=leaveDistanceMeters;
+    return fixture::candidate?std::optional(fixture::candidate):std::nullopt;
+}
 BeginResult begin(std::uint32_t actor) {
     ++fixture::beginCount;
     if(fixture::busyEntry)return BeginResult::Busy;
@@ -203,8 +218,12 @@ int main() try {
     auto* b=dg::adopt(fixture::scenes[202].observation);require(b,"second dialogue adoption failed");
     b->conversation.stage=Stage::Suspended;
     const auto aId=a->conversation.id,bId=b->conversation.id,aPanel=a->panel,bPanel=b->panel;
-    fixture::focus=aPanel;step();
+    // Reproduce the reported run: the player points to the parked scene again,
+    // but native manager speaker/active ownership remain empty after suspension.
+    fixture::current=201;fixture::detachedCurrent=true;fixture::focus=aPanel;step();
     require(s.controls.active()==aId && fixture::current==201,"pointer focus did not resume A");
+    require(!fixture::detachedCurrent && a->identity.phase==3 && fixture::exits.empty(),
+        "reasserted parked scene blocked resume or executed leave instead of resuming");
     fixture::scenes[201].observation.stage=Stage::Speaking;fixture::focus=bPanel;step();
     require(s.controls.focused()==bId && s.controls.active()==aId,"native exchange interrupted before safe handoff");
     fixture::scenes[201].observation.stage=Stage::Waiting;step();
@@ -216,7 +235,7 @@ int main() try {
     require(a->leaveRequested && !fixture::panels[aPanel].open && fixture::exits.empty(),
         "out-of-range parked panel remained visible or interrupted another exchange");
     fixture::scenes[202].observation.stage=Stage::Waiting;fixture::retireBusy=true;step();
-    require(a->closing && fixture::exits==std::vector<std::uint32_t>{201},"10-meter full exit missing");
+    require(a->closing && fixture::exits==std::vector<std::uint32_t>{201},"configured radius full exit missing");
     step();require(dg::entry(aId) && fixture::panels.contains(aPanel),"busy callback context destroyed");
     fixture::retireBusy=false;step();require(!dg::entry(aId) && !fixture::panels.contains(aPanel),"safe retirement never completed");
     require(fixture::current==202 && s.controls.active()==bId,"full exit corrupted the other conversation");
@@ -314,6 +333,28 @@ int main() try {
         "startup lease captured an unrelated native context");
     require(!entryExpired(9999,false) && entryExpired(10000,false) && !entryExpired(60000,true),
         "startup watchdog abandoned live speech or retained an empty attempt indefinitely");
+    require(detachedParkedContext(201,true,0,false,0,false) &&
+        !detachedParkedContext(201,false,0,false,0,false) && !detachedParkedContext(201,true,101,false,0,false) &&
+        !detachedParkedContext(201,true,0,true,0,false) && !detachedParkedContext(201,true,0,false,202,false) &&
+        !detachedParkedContext(201,true,0,false,0,true),"repair captured foreign, active, presented or starting dialogue");
+    dg::beginLoad();fixture::current=0;step();dg::finishLoad(true);fixture::focus=0;
+    fixture::scenes[210]={.observation={{110,210,310,2},Stage::Waiting,{0,210,0},{0,0,0}}};
+    fixture::current=210;step();
+    auto* atBoundary=dg::sceneEntry(210);
+    require(atBoundary && !atBoundary->closing && fixture::scenes[210].parked,"3-meter boundary ended the retained conversation");
+    fixture::current=210;fixture::detachedCurrent=true;fixture::scenes[210].observation.npcPosition[1]=211;step();
+    require(atBoundary->closing && !fixture::current && fixture::exits.back()==210,
+        "speaker-less parked scene stranded the configured full-leave cleanup");
+    step();require(s.entries.empty(),"radius recovery left a hidden blocking session");
+    // Configuration reaches current, suspended and pending/discovery paths.
+    PanelSettings radiusSettings;radiusSettings.leaveDistanceMeters=5;dg::configurePanel(radiusSettings);
+    fixture::scenes[211]={.observation={{111,211,311,2},Stage::Waiting,{0,280,0},{0,0,0}}};
+    fixture::current=211;step();
+    auto* withinCustom=dg::sceneEntry(211);
+    require(withinCustom && !withinCustom->closing && fixture::lastEntryRadius==5 && fixture::lastDiscoveryRadius==5,
+        "custom leave distance was not applied to all coordinator entry paths");
+    fixture::scenes[211].observation.npcPosition[1]=351;step();step();
+    require(s.entries.empty() && fixture::exits.back()==211,"custom 5-meter exit retained a conversation");
     // Exercise RPS's real hand selection, wheel publication, and capture calls.
     dg::beginLoad();fixture::current=0;step();
     auto& host=rpsui::FrameworkRuntime::get();host.setRendererReady(true);
@@ -345,6 +386,6 @@ int main() try {
         std::abs(scrollPose.pose.center[0]+56.f)<.001f && std::abs(scrollPose.pose.center[1]-126.f)<.001f &&
         std::abs(scrollPose.pose.center[2]-126.f)<.001f && std::abs(scrollPose.pose.physicalWidth-112.f)<.001f,
         "INI-adjusted geometry failed the actual RPS pose contract");
-    std::cout<<"Native handoff coordination, 10m exits, deferred stops, and safe panel retirement passed\n";
+    std::cout<<"Native handoff coordination, configured exits, detached-pause recovery and safe panel retirement passed\n";
     return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

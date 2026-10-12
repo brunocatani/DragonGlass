@@ -49,8 +49,8 @@ struct Window {
         AppendMenuW(test,MF_STRING,FinishReply,L"Finish spoken reply");AppendMenuW(test,MF_STRING,Reset,L"Reset conversations");
         for(unsigned i=0;i<2;++i){
             const auto distance=CreatePopupMenu();const unsigned first=i?RowanNear:IrisNear;
-            AppendMenuW(distance,MF_STRING,first,L"2 m - near");AppendMenuW(distance,MF_STRING,first+1,L"9.9 m - inside");
-            AppendMenuW(distance,MF_STRING,first+2,L"10 m - boundary");AppendMenuW(distance,MF_STRING,first+3,L"10.1 m - full leave");
+            AppendMenuW(distance,MF_STRING,first,L"2 m - near");AppendMenuW(distance,MF_STRING,first+1,L"2.9 m - inside");
+            AppendMenuW(distance,MF_STRING,first+2,L"3 m - boundary");AppendMenuW(distance,MF_STRING,first+3,L"3.1 m - full leave");
             AppendMenuW(test,MF_POPUP,reinterpret_cast<UINT_PTR>(distance),i?L"Rowan distance":L"Iris distance");
         }
         AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(view),L"View");AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(test),L"Test");SetMenu(handle,menu);
@@ -116,8 +116,8 @@ void verify(Window& window,Gui& gui,const std::filesystem::path& output){
     point(0,1055,17);click();require(app.model().speaking()<0,"Preview Skip button did not finish the current reply");
     settle();require(app.model().session(0).snapshot->conversation.phase==1,"Preview lost progress");
     point(0);require(app.model().session(0).snapshot->conversation.stage==dg::Stage::Waiting,"Preview did not resume original dialogue");capture(L"04-resumed.png");
-    app.model().distance(0,10);settle();require(app.model().session(0).open,"Preview left at exactly 10 meters");
-    app.model().distance(0,10.1f);settle();require(!app.model().session(0).open && app.model().session(1).open,"Preview radius exit affected the wrong dialogue");capture(L"05-radius-exit.png");
+    app.model().distance(0,3);settle();require(app.model().session(0).open,"Preview left at exactly 3 meters");
+    app.model().distance(0,3.1f);settle();require(!app.model().session(0).open && app.model().session(1).open,"Preview radius exit affected the wrong dialogue");capture(L"05-radius-exit.png");
     const auto oldId=app.model().session(0).snapshot->conversation.id;
     app.model().distance(0,2);settle();require(app.model().session(0).snapshot->conversation.id!=oldId && app.model().session(0).snapshot->conversation.phase==0,"Preview reused an ended conversation");
     // The reset button is a real preview control, reached through normal ImGui input.
@@ -125,7 +125,7 @@ void verify(Window& window,Gui& gui,const std::filesystem::path& output){
     require(app.model().selections()==1,"Dragging a held press into a panel selected a response");
     point(1,400,300);wheel=-4;frame();for(int i=0;i<45;++i)frame();capture(L"06-scrolled.png");
     mouse={100,900};settle();require(app.model().focused()==-1,"Outside-panel input remained captured");
-    std::ofstream(output/L"validation.txt")<<"PASS: native window + DX11 startup; shared panel renderer; selection; safe handoff; resumption; 10 m exit; reentry; held-click gating; scroll; outside-panel release.\n";
+    std::ofstream(output/L"validation.txt")<<"PASS: native window + DX11 startup; shared panel renderer; selection; safe handoff; resumption; 3 m exit; reentry; held-click gating; scroll; outside-panel release.\n";
 }
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){

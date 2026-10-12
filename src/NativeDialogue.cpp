@@ -2,6 +2,7 @@
 #include "NativeDialogue.h"
 #include "NativeMemory.h"
 #include "DialogueEntry.h"
+#include "DialogueRange.h"
 
 namespace dg::native {
 namespace {
@@ -16,6 +17,7 @@ std::uint64_t entryStartedMilliseconds{};
 std::uint32_t pendingGreetingInfo{}; // callback-owned, for cancellation of its own queued greeting
 bool menuCloseQueued{}; // game-thread service; one close per observed menu lifetime
 std::uint64_t lastServiceMilliseconds{}; // owned manager's native skip debounce clock
+std::uint64_t nextDetachLogMilliseconds{}; // callback-only recovery diagnostic throttle
 // Published on the game callback; hooks may inspect the fixed identity set.
 // Engine pointers are never published. At most the owned session budget can
 // request deferred stops, so the queue cannot grow beyond this bounded set.
@@ -87,6 +89,24 @@ bool inCombat(RE::Actor* actor) noexcept {
 bool hasParkedScene(std::uint32_t id) noexcept {
     if (!id) return false;
     return std::any_of(parkedScenes.begin(),parkedScenes.end(),[id](const auto& value){return value.load()==id;});
+}
+bool detachReassertedPause() {
+    auto* pc=player();auto* menu=manager();
+    if (!pc || !menu) return false;
+    const auto sceneId=formId(pc->GetCurrentScene());
+    std::uint8_t active{};
+    if (!sceneId || !read(menu,0x4c,active)) return false;
+    auto speaker=target(menu);
+    if (!detachedParkedContext(sceneId,hasParkedScene(sceneId),formId(speaker.get()),active!=0,
+        presentedScene.load(std::memory_order_acquire),pendingEntry.load(std::memory_order_acquire)!=0)) return false;
+    pc->SetCurrentScene(nullptr);
+    const bool detached=pc->GetCurrentScene()==nullptr;
+    const auto now=GetTickCount64();
+    if (detached && now>=nextDetachLogMilliseconds) {
+        nextDetachLogMilliseconds=now+3000;
+        spdlog::info("Detached reasserted parked dialogue scene={:08X}; retained conversation is resumable",sceneId);
+    }
+    return detached;
 }
 struct Scene {
     void* address{};
@@ -544,8 +564,9 @@ std::optional<Observation> observeCurrent() {
     if (!actor || !formType(actor.get(),0x41)) return std::nullopt;
     return observe({formId(actor.get()),formId(pc->GetCurrentScene())});
 }
-std::optional<std::uint32_t> nearbyCandidate(std::size_t& cursor) {
+std::optional<std::uint32_t> nearbyCandidate(std::size_t& cursor,float leaveDistanceMeters) {
     if (!initialized || entryPending()) return std::nullopt;
+    (void)detachReassertedPause();
     auto* pc=player();
     if (!pc || pc->GetCurrentScene() || inCombat(pc)) return std::nullopt;
     void* list{}; std::uintptr_t handles{}; std::uint32_t count{};
@@ -563,7 +584,7 @@ std::optional<std::uint32_t> nearbyCandidate(std::size_t& cursor) {
         const auto delta=actor->GetPosition()-pc->GetPosition();
         // World-space game units; the 70 units/metre conversion is shared with
         // the engine's physics-space convention, not the user's headset scale.
-        if (delta.Length()<=210.f) return formId(actor.get());
+        if (delta.Length()<=activationDistanceMeters(leaveDistanceMeters)*70.f) return formId(actor.get());
     }
     return std::nullopt;
 }
@@ -609,8 +630,12 @@ BeginResult begin(std::uint32_t actorId) {
     return accepted?BeginResult::Started:BeginResult::Ineligible;
 }
 bool entryPending() noexcept {return pendingEntry.load(std::memory_order_acquire)!=0;}
-bool completeEntry(bool providerReady) {
+bool completeEntry(bool providerReady,float leaveDistanceMeters) {
     if (!initialized) return false;
+    // Resume/discovery/full-leave must not mistake a speaker-less, DG-parked
+    // player pointer for a foreign active exchange. Keep the scene parked and
+    // its phase unchanged; clear only the dangling ownership pointer.
+    (void)detachReassertedPause();
     auto* pc=player();auto* menu=manager();
     if (!pc || !menu) return false;
     const auto pending=pendingEntry.load(std::memory_order_acquire);
@@ -625,7 +650,7 @@ bool completeEntry(bool providerReady) {
         }
         auto* form=RE::TESForm::GetFormByID(actorId);
         const auto distance=distanceMeters(actorId);
-        if (!providerReady || !formType(form,0x41) || !distance || *distance>10.0) {
+        if (!providerReady || !formType(form,0x41) || !distance || *distance>leaveDistanceMeters) {
             abandonEntry(!providerReady?"provider-lost":"actor-left");return false;
         }
         RE::NiPointer<RE::TESObjectREFR> pendingActor(static_cast<RE::Actor*>(form));
@@ -783,6 +808,7 @@ void setOwnedPause(std::uint32_t sceneId,bool paused) noexcept {
     }
 }
 void resetOwnedPauses() noexcept {
+    nextDetachLogMilliseconds=0;
     lastServiceMilliseconds=0;
     pendingEntry.store(0,std::memory_order_release);pendingGreetingInfo=0;menuCloseQueued=false;
     presentedScene.store(0,std::memory_order_release);
@@ -813,6 +839,9 @@ bool suspend(const Identity& identity) {
     return false;
 }
 static bool bindContext(const Identity& identity,bool requireUnpaused) {
+    // Repeat the ownership check at dispatch: a native update may have
+    // reasserted a parked pointer since the beginning of this input callback.
+    (void)detachReassertedPause();
     auto* pc=player(); auto* menu=manager();
     if (!pc || !menu || pc->GetCurrentScene()) return false;
     auto* scene=RE::TESForm::GetFormByID(identity.sceneId);

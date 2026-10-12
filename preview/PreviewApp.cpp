@@ -10,7 +10,7 @@ void App::command(unsigned value){
     else if(value==ShowControls)toggleControls();
     else if(value==RightHand)left_=false;else if(value==LeftHand)left_=true;
     else if(value==FinishReply)model_.finishReply();else if(value==Reset)model_.reset();
-    constexpr float distances[]{2.f,9.9f,10.f,10.1f};
+    constexpr float distances[]{2.f,2.9f,3.f,3.1f};
     if(value>=IrisNear && value<=IrisOutside)model_.distance(0,distances[value-IrisNear]);
     if(value>=RowanNear && value<=RowanOutside)model_.distance(1,distances[value-RowanNear]);
 }
@@ -52,7 +52,7 @@ void App::draw(float width,float height){
         if(ImGui::SliderFloat("##Distance",&distance,0,14,"%.1f m"))model_.distance(i,distance);
         ImGui::PopID();
     }
-    ImGui::TextDisabled("Beyond 10 m: full leave");
+    ImGui::TextDisabled("Beyond 3 m: full leave (preview default)");
     ImGui::Dummy({0,20});
     ImGui::BeginDisabled(model_.speaking()<0);
     if(ImGui::Button("Finish spoken reply",{rail-18,42}))model_.finishReply();

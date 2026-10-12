@@ -12,13 +12,19 @@ void require(bool condition, const char* message) {
 
 int main() try {
     using namespace dg;
-    require(dialogueRange({0,0,0},{700,0,0},70)==RangeResult::Inside,"10-meter boundary left prematurely");
-    require(dialogueRange({0,0,0},{700.1f,0,0},70)==RangeResult::Leave,"beyond 10 meters did not fully leave");
-    require(dialogueRange({1000,2000,0},{1420,2560,0},70)==RangeResult::Inside,"world-space translation changed radius");
-    require(dialogueRange({0,0,0},{0,0,701},70)==RangeResult::Leave,"vertical separation ignored");
-    require(dialogueRange({0,0,0},{1001,0,0},100)==RangeResult::Leave,"world scale was ignored");
-    require(dialogueRange({0,0,0},{1,0,0},0)==RangeResult::Invalid,"invalid scale silently ended conversation");
-    require(dialogueRange({NAN,0,0},{1,0,0},70)==RangeResult::Invalid,"invalid pose silently ended conversation");
+    require(dialogueRange({0,0,0},{210,0,0},70,3)==RangeResult::Inside,"3-meter boundary left prematurely");
+    require(dialogueRange({0,0,0},{210.1f,0,0},70,3)==RangeResult::Leave,"beyond 3 meters did not fully leave");
+    require(dialogueRange({0,0,0},{350,0,0},70,6)==RangeResult::Inside,"custom larger radius was ignored");
+    require(dialogueRange({0,0,0},{140.1f,0,0},70,2)==RangeResult::Leave,"custom smaller radius was ignored");
+    require(dialogueRange({0,0,0},{700,0,0},70,10)==RangeResult::Inside,"configured 10-meter boundary changed");
+    require(dialogueRange({1000,2000,0},{1126,2168,0},70,3)==RangeResult::Inside,"world-space translation changed radius");
+    require(dialogueRange({0,0,0},{0,0,211},70,3)==RangeResult::Leave,"vertical separation ignored");
+    require(dialogueRange({0,0,0},{301,0,0},100,3)==RangeResult::Leave,"world scale was ignored");
+    require(dialogueRange({0,0,0},{1,0,0},0,3)==RangeResult::Invalid,"invalid scale silently ended conversation");
+    require(dialogueRange({NAN,0,0},{1,0,0},70,3)==RangeResult::Invalid,"invalid pose silently ended conversation");
+    require(dialogueRange({0,0,0},{1,0,0},70,NAN)==RangeResult::Invalid &&
+        dialogueRange({0,0,0},{1,0,0},70,0)==RangeResult::Invalid,"invalid configured radius accepted");
+    require(activationDistanceMeters(2)==2 && activationDistanceMeters(10)==3,"activation exceeded the configured leave radius");
     ConversationState state;
     Conversation a{.id=1, .actorId=101, .sceneId=201, .phase=3, .stage=Stage::Waiting};
     Conversation b{.id=2, .actorId=102, .sceneId=202, .phase=7, .stage=Stage::Suspended};

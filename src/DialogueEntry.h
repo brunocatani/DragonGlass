@@ -18,4 +18,11 @@ constexpr bool ownsDialogueEntry(std::uint32_t actor,std::uint32_t scene,
 constexpr bool entryExpired(std::uint64_t elapsedMilliseconds,bool speaking) noexcept {
     return elapsedMilliseconds>=10000 && !speaking;
 }
+// A parked scene can be reasserted on the player after DG detached its speaker.
+// This is not an active exchange. Only DG's parked identity, with no native or
+// pending presentation owner, may be detached without executing a scene exit.
+constexpr bool detachedParkedContext(std::uint32_t playerScene,bool ownedPause,
+    std::uint32_t speaker,bool managerActive,std::uint32_t presentedScene,bool starting) noexcept {
+    return playerScene && ownedPause && !speaker && !managerActive && !presentedScene && !starting;
+}
 }

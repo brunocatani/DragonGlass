@@ -90,10 +90,10 @@ void Model::finishReply(){
 void Model::distance(int i,float meters){
     if(i<0 || i>=2 || !std::isfinite(meters))return;
     auto& s=sessions_[i];s.distance=std::clamp(meters,0.f,14.f);
-    if(s.open && dialogueRange({0,0,0},{0,s.distance*70,0},70)==RangeResult::Leave){
+    if(s.open && dialogueRange({0,0,0},{0,s.distance*70,0},70,defaultLeaveDistanceMeters)==RangeResult::Leave){
         if(speaking()>=0 && speaking()!=i)s.leaving=true;else close(i);
         if(focused()==i)controls_.focus(0);
-    }else if(!s.open && s.distance<=3)open(i);
+    }else if(!s.open && s.distance<=activationDistanceMeters(defaultLeaveDistanceMeters))open(i);
     update();
 }
 }

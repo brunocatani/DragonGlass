@@ -238,7 +238,7 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
     // once into the shared player context. No further discovery is allowed.
     if (!providerReady) for (auto& value:s.entries) if (!value->closing) value->leaveRequested=true;
     native::setPresentationReady(providerReady || !s.entries.empty());
-    if (frame.ready || !providerReady) (void)native::completeEntry(providerReady);
+    if (frame.ready || !providerReady) (void)native::completeEntry(providerReady,s.panelSettings.leaveDistanceMeters);
     if (!frame.ready) {s.controls.focus(0);return;}
 
     std::vector<SavedSession> restored;
@@ -291,7 +291,7 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
         if (!observation) {
             value->stopRequested=true;value->leaveRequested=true;
         }
-        if (observation && dialogueRange(observation->playerPosition,observation->npcPosition,unitsPerMeter)!=RangeResult::Inside)
+        if (observation && dialogueRange(observation->playerPosition,observation->npcPosition,unitsPerMeter,s.panelSettings.leaveDistanceMeters)!=RangeResult::Inside)
             value->leaveRequested=true;
         if (value->view->failed()) value->leaveRequested=true;
         if (value->leaveRequested) {
@@ -367,7 +367,7 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
         }
     }
     if (providerReady && !native::entryPending() && !active && !focused && s.entries.size()<capacity && frame.sequence>=s.nextDiscoveryFrame) {
-        if (const auto candidate=native::nearbyCandidate(s.discoveryCursor)) {
+        if (const auto candidate=native::nearbyCandidate(s.discoveryCursor,s.panelSettings.leaveDistanceMeters)) {
             const bool known=std::any_of(s.entries.begin(),s.entries.end(),[&](const auto& value) {
                 return value->identity.actorId==*candidate && !value->closing;
             });
@@ -381,7 +381,7 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
                     spdlog::info("Dialogue proximity request actor={:08X} accepted={} scene={:08X}",
                         *candidate,result==native::BeginResult::Started,native::currentSceneId());
                 }
-                if (result==native::BeginResult::Started && native::completeEntry()) {
+                if (result==native::BeginResult::Started && native::completeEntry(providerReady,s.panelSettings.leaveDistanceMeters)) {
                     if (const auto entered=native::observeCurrent()) (void)presentCurrent(*entered);
                 }
             }
@@ -391,7 +391,7 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
         auto& attempted=s.attempted[s.attemptCheckCursor++%capacity];
         if (!attempted) continue;
         const auto distance=native::distanceMeters(attempted);
-        if (!distance || *distance>leaveDistanceMeters) attempted=0;
+        if (!distance || *distance>s.panelSettings.leaveDistanceMeters) attempted=0;
     }
     {
         std::unique_lock lock(s.persistenceMutex,std::try_to_lock);

@@ -12,7 +12,11 @@ PanelSettings loadPanelSettings(const std::filesystem::path& path) {
     if (!std::filesystem::exists(path)) {
         std::filesystem::create_directories(path.parent_path());
         std::ofstream out(path);
-        out << "; DG Dialogue panel placement. Restart the game after editing.\n"
+        out << "; DG Dialogue settings. Restart the game after editing.\n"
+               "[Dialogue]\n"
+               "; Full leave beyond this NPC distance. Cursor loss inside only suspends.\n"
+               "; Range: 0.5 to 50 meters. Activation never exceeds this radius.\n"
+               "LeaveDistanceMeters=3.0\n\n"
                "; Set once per conversation; the panel follows NPC movement, not your view.\n"
                "; Offsets and width are in game-world meters. Angles are in degrees.\n"
                "[Panel]\n"
@@ -30,9 +34,9 @@ PanelSettings loadPanelSettings(const std::filesystem::path& path) {
         if (!out) throw std::runtime_error("Could not create DG dialogue INI");
     }
     PanelSettings settings;
-    const auto read=[&](const wchar_t* key,const char* label,float& value,float low,float high) {
+    const auto read=[&](const wchar_t* section,const wchar_t* key,const char* label,float& value,float low,float high) {
         wchar_t raw[128]{};
-        const auto count=GetPrivateProfileStringW(L"Panel",key,L"",raw,128,path.c_str());
+        const auto count=GetPrivateProfileStringW(section,key,L"",raw,128,path.c_str());
         if (!count) return;
         std::string text;text.reserve(count);
         for (unsigned i=0;i<count;++i) text.push_back(raw[i]<=127?static_cast<char>(raw[i]):'?');
@@ -46,16 +50,17 @@ PanelSettings loadPanelSettings(const std::filesystem::path& path) {
         const auto result=std::from_chars(clean.data(),clean.data()+clean.size(),parsed);
         if (count==127 || result.ec!=std::errc{} || result.ptr!=clean.data()+clean.size() ||
             !std::isfinite(parsed) || parsed<low || parsed>high) {
-            spdlog::warn("Invalid Panel/{}='{}'; using {} (range {} to {})",label,text,value,low,high);return;
+            spdlog::warn("Invalid {}='{}'; using {} (range {} to {})",label,text,value,low,high);return;
         }
         value=parsed;
     };
-    read(L"SideOffsetMeters","SideOffsetMeters",settings.sideOffsetMeters,-3.f,3.f);
-    read(L"ForwardOffsetMeters","ForwardOffsetMeters",settings.forwardOffsetMeters,-3.f,3.f);
-    read(L"HeightOffsetMeters","HeightOffsetMeters",settings.heightOffsetMeters,0.f,3.f);
-    read(L"WidthMeters","WidthMeters",settings.widthMeters,.3f,3.f);
-    read(L"YawOffsetDegrees","YawOffsetDegrees",settings.yawOffsetDegrees,-180.f,180.f);
-    read(L"PitchDegrees","PitchDegrees",settings.pitchDegrees,-80.f,80.f);
+    read(L"Panel",L"SideOffsetMeters","Panel/SideOffsetMeters",settings.sideOffsetMeters,-3.f,3.f);
+    read(L"Panel",L"ForwardOffsetMeters","Panel/ForwardOffsetMeters",settings.forwardOffsetMeters,-3.f,3.f);
+    read(L"Panel",L"HeightOffsetMeters","Panel/HeightOffsetMeters",settings.heightOffsetMeters,0.f,3.f);
+    read(L"Panel",L"WidthMeters","Panel/WidthMeters",settings.widthMeters,.3f,3.f);
+    read(L"Panel",L"YawOffsetDegrees","Panel/YawOffsetDegrees",settings.yawOffsetDegrees,-180.f,180.f);
+    read(L"Panel",L"PitchDegrees","Panel/PitchDegrees",settings.pitchDegrees,-80.f,80.f);
+    read(L"Dialogue",L"LeaveDistanceMeters","Dialogue/LeaveDistanceMeters",settings.leaveDistanceMeters,.5f,50.f);
     return settings;
 }
 }
