@@ -8,10 +8,11 @@
 // Exercise the actual coordinator and RPS registration/presentation contracts.
 // No hooks, native addresses, game settings, GPU calls, or production data.
 namespace rpsui::input {
+std::array<bool,2> captured{},stickCaptured{};
 bool start() noexcept {return true;}
 bool installed() noexcept {return true;}
 bool rawButton(unsigned,unsigned) noexcept {return false;}
-bool captureHost(unsigned,bool,bool,bool) noexcept {return true;}
+bool captureHost(unsigned hand,bool active,bool,bool stick) noexcept {captured[hand]=active;stickCaptured[hand]=active && stick;return true;}
 void beginHostFrame() noexcept {}
 void endHostFrame() noexcept {}
 }
@@ -42,6 +43,8 @@ bool retireBusy{},providerReady{true},resumeFailure{},leaveFailure{},presentatio
 bool deferEntry{},busyEntry{};
 unsigned beginCount{};
 std::optional<dg::Selection> clicked;
+std::optional<dg::SkipRequest> skipClicked;
+std::vector<std::uint64_t> skips;
 void require(bool condition,const char* message) {if(!condition) throw std::runtime_error(message);}
 }
 namespace dg {
@@ -50,8 +53,10 @@ DialoguePanel::DialoguePanel():graphics_(std::make_unique<Graphics>()){}
 DialoguePanel::~DialoguePanel()=default;
 void DialoguePanel::publish(std::shared_ptr<const DialogueSnapshot> value) noexcept {snapshot_.store(std::move(value));}
 std::optional<Selection> DialoguePanel::takeSelection() noexcept {return std::exchange(selection_,{});}
+std::optional<SkipRequest> DialoguePanel::takeSkip() noexcept {return std::exchange(skip_,{});}
 void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1*,void* context) noexcept {
     static_cast<DialoguePanel*>(context)->selection_=std::exchange(fixture::clicked,{});
+    static_cast<DialoguePanel*>(context)->skip_=std::exchange(fixture::skipClicked,{});
 }
 }
 namespace dg::native {
@@ -82,6 +87,7 @@ ReadResult inspect(const Identity& id) {
     DialogueSnapshot value;
     value.conversation={.actorId=id.actorId,.sceneId=id.sceneId,.actionId=id.actionId,.phase=id.phase,.stage=observed->stage};
     value.name=id.sceneId==201?"Ada":"Mara";
+    value.speechKey=observed->speechKey;
     value.npcPosition=observed->npcPosition;value.playerPosition=observed->playerPosition;
     value.choices.push_back({.infoId=id.sceneId+100,.nativeOption=3,.text="Tell me what happened."});
     return {ReadStage::Ready,std::move(value)};
@@ -90,6 +96,11 @@ ReadResult current() {const auto value=observeCurrent();return value?inspect(val
 bool select(const Identity& id,std::uint32_t,std::uint32_t) {
     if (fixture::current!=id.sceneId) return false;
     fixture::scenes.at(id.sceneId).observation.stage=Stage::Speaking;return true;
+}
+bool skip(const Identity& id,std::uint64_t key) {
+    const auto value=observeCurrent();
+    if(!value || value->identity!=id || value->stage!=Stage::Speaking || value->speechKey!=key)return false;
+    fixture::skips.push_back(key);return true;
 }
 bool serviceCurrent(const Identity& id,bool) {
     if(!std::any_of(fixture::panels.begin(),fixture::panels.end(),[](const auto& p){return p.second.open;}))fixture::serviceBeforePose=true;
@@ -181,6 +192,14 @@ int main() try {
     auto* a=dg::sceneEntry(201);
     require(!fixture::serviceBeforePose,"native ownership transferred before panel presentation succeeded");
     require(a && fixture::current==0 && fixture::scenes[201].parked,"initial unfocused dialogue was not suspended");
+    const auto anchored=fixture::panels[a->panel].pose;
+    require(anchored.front[0]<-.4f && anchored.front[2]>.15f,"initial panel did not angle from its center toward the player");
+    fixture::scenes[201].observation.playerPosition={140,0,0};
+    fixture::scenes[201].observation.npcPosition[0]=20;step();
+    const auto moved=fixture::panels[a->panel].pose;
+    require(moved.front[0]==anchored.front[0] && moved.front[1]==anchored.front[1] && moved.front[2]==anchored.front[2] &&
+        moved.center[0]==anchored.center[0]+20,"panel tracked the player's view or failed to follow NPC translation");
+    fixture::scenes[201].observation.playerPosition={0,0,0};fixture::scenes[201].observation.npcPosition[0]=0;step();
     auto* b=dg::adopt(fixture::scenes[202].observation);require(b,"second dialogue adoption failed");
     b->conversation.stage=Stage::Suspended;
     const auto aId=a->conversation.id,bId=b->conversation.id,aPanel=a->panel,bPanel=b->panel;
@@ -275,11 +294,57 @@ int main() try {
     require(fixture::beginCount==busyAttempts && !fixture::current,"busy NPC was retried every frame");
     frame.sequence+=90;step();fixture::candidate=0;
     require(dg::sceneEntry(209),"temporarily busy NPC was blacklisted until radius exit");
+    auto* speaking=dg::sceneEntry(209);fixture::focus=speaking->panel;step();
+    fixture::scenes[209].observation.stage=Stage::Speaking;fixture::scenes[209].observation.speechKey=9001;step();
+    const auto requestSkip=[&](SkipRequest request) {
+        fixture::skipClicked=request;DialoguePanel::render(nullptr,fixture::panels[speaking->panel].context);step();
+    };
+    const SkipRequest valid{speaking->conversation.id,speaking->conversation.revision,9001};
+    auto stale=valid;--stale.revision;requestSkip(stale);
+    require(fixture::skips.empty(),"stale skip command reached native dialogue");
+    fixture::focus=0;requestSkip(valid);
+    require(fixture::skips.empty(),"off-panel skip reached native dialogue");
+    fixture::focus=speaking->panel;step();requestSkip(valid);requestSkip(valid);
+    require(fixture::skips==std::vector<std::uint64_t>{9001} && speaking->conversation.stage==Stage::Speaking,
+        "skip repeated on one line or forced a scene/choice transition");
+    fixture::scenes[209].observation.speechKey=9002;step();requestSkip(valid);
+    require(fixture::skips.size()==1,"skip for an older spoken line reached the new line");
     require(ownsDialogueEntry(101,201,0,0) && ownsDialogueEntry(101,201,101,201) &&
         !ownsDialogueEntry(101,201,102,0) && !ownsDialogueEntry(101,201,101,202) && !ownsDialogueEntry(0,0,0,0),
         "startup lease captured an unrelated native context");
     require(!entryExpired(9999,false) && entryExpired(10000,false) && !entryExpired(60000,true),
         "startup watchdog abandoned live speech or retained an empty attempt indefinitely");
+    // Exercise RPS's real hand selection, wheel publication, and capture calls.
+    dg::beginLoad();fixture::current=0;step();
+    auto& host=rpsui::FrameworkRuntime::get();host.setRendererReady(true);
+    rejected.pixelWidth=panelPixelWidth;rejected.pixelHeight=panelPixelHeight;
+    strcpy_s(rejected.panelId,"scroll-contract");std::uint64_t scrollPanel{};
+    require(host.registerFocusedPanel(s.owner,rejected,scrollPanel)==ResultV1::Ok,"scroll fixture rejected");
+    PanelPresentationV1 scrollPose;scrollPose.sequence=1;scrollPose.open=1;scrollPose.pose.physicalHeight=scrollPose.pose.physicalWidth*400.f/1120.f;
+    require(host.submitPanelPresentation(s.owner,scrollPanel,scrollPose)==ResultV1::Ok,"scroll pose rejected");
+    InputFrameV1 inputFrame;inputFrame.ready=true;inputFrame.sequence=100000;
+    inputFrame.hands[0].valid=true;inputFrame.hands[0].position[1]=-100;inputFrame.hands[0].forward[1]=1;
+    inputFrame.hands[0].stick[1]=.8f;
+    const auto sample=[&] {++inputFrame.sequence;host.handleInputFrame(inputFrame);rpsui::RenderPanelBatch result;host.snapshotRenderPanels(result);return result;};
+    host.handleInputFrame({});auto routed=sample();routed=sample();
+    require(routed.count==1 && routed.panels[0].pointerValid && routed.panels[0].scrollAxisY>0 &&
+        rpsui::input::stickCaptured[0] && !rpsui::input::stickCaptured[1],"left pointer did not own vertical scroll/capture");
+    inputFrame.hands[0].valid=false;inputFrame.hands[1]=inputFrame.hands[0];inputFrame.hands[1].valid=true;inputFrame.hands[1].stick[1]=-.8f;
+    routed=sample();routed=sample();
+    require(routed.panels[0].pointerHand==PhysicalHandV1::Right && routed.panels[0].scrollAxisY<0 &&
+        !rpsui::input::stickCaptured[0] && rpsui::input::stickCaptured[1],"right pointer did not take scroll/capture ownership");
+    inputFrame.hands[1].forward[0]=1;inputFrame.hands[1].forward[1]=0;routed=sample();
+    require(!routed.panels[0].pointerValid && routed.panels[0].scrollAxisY==0 &&
+        !rpsui::input::stickCaptured[0] && !rpsui::input::stickCaptured[1],"pointer exit retained vertical input or stick capture");
+    PanelSettings adjusted;adjusted.sideOffsetMeters=-.8f;adjusted.forwardOffsetMeters=.2f;
+    adjusted.heightOffsetMeters=1.8f;adjusted.widthMeters=1.6f;adjusted.yawOffsetDegrees=-24.5f;adjusted.pitchDegrees=12.f;
+    PanelAnchor customized;
+    require(customized.initialize({0,140,0},{0,0,0},adjusted),"custom panel anchor rejected");
+    scrollPose.pose=customized.at({0,140,0});++scrollPose.sequence;
+    require(host.submitPanelPresentation(s.owner,scrollPanel,scrollPose)==ResultV1::Ok &&
+        std::abs(scrollPose.pose.center[0]+56.f)<.001f && std::abs(scrollPose.pose.center[1]-126.f)<.001f &&
+        std::abs(scrollPose.pose.center[2]-126.f)<.001f && std::abs(scrollPose.pose.physicalWidth-112.f)<.001f,
+        "INI-adjusted geometry failed the actual RPS pose contract");
     std::cout<<"Native handoff coordination, 10m exits, deferred stops, and safe panel retirement passed\n";
     return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

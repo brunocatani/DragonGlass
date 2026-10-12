@@ -16,6 +16,7 @@ public:
     void reset();
     void focus(int index);
     bool select(int index,Selection selection);
+    bool skip(int index,SkipRequest request);
     void finishReply();
     void distance(int index,float meters);
     const Session& session(int index) const {return sessions_.at(index);}

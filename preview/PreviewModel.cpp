@@ -70,13 +70,21 @@ bool Model::select(int i,Selection selection){
         !controls_.select(s.snapshot->conversation,selection) || !controls_.take(s.snapshot->conversation))return false;
     auto copy=std::make_shared<DialogueSnapshot>(*s.snapshot);
     copy->conversation.stage=Stage::Speaking;++copy->conversation.revision;
+    copy->speechKey=(static_cast<std::uint64_t>(copy->choices[selection.option].infoId)<<32)|1;
     copy->spokenText=replies[i];s.snapshot=std::move(copy);++selections_;return true;
+}
+bool Model::skip(int i,SkipRequest request) {
+    if (i<0 || i>=2 || focused()!=i || speaking()!=i) return false;
+    const auto& value=*sessions_[i].snapshot;
+    if (request.session!=value.conversation.id || request.revision!=value.conversation.revision ||
+        !request.speechKey || request.speechKey!=value.speechKey) return false;
+    finishReply();return true;
 }
 void Model::finishReply(){
     const int i=speaking();if(i<0)return;
     auto copy=std::make_shared<DialogueSnapshot>(*sessions_[i].snapshot);
     ++copy->conversation.phase;++copy->conversation.revision;copy->conversation.stage=Stage::Waiting;
-    copy->spokenText.clear();copy->choices=choices(i,copy->conversation.phase);
+    copy->spokenText.clear();copy->speechKey=0;copy->choices=choices(i,copy->conversation.phase);
     sessions_[i].snapshot=std::move(copy);update();
 }
 void Model::distance(int i,float meters){

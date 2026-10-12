@@ -2,6 +2,8 @@
 #include <cstdint>
 namespace F4SE { class SerializationInterface; }
 namespace dg {
+struct PanelSettings;
+void configurePanel(const PanelSettings& settings);
 bool startRuntime();
 void beginLoad() noexcept;
 void finishLoad(bool success) noexcept;

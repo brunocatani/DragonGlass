@@ -2,6 +2,7 @@
 #include "Runtime.h"
 #include "NativeDialogue.h"
 #include "DialogueStyle.h"
+#include "PanelSettings.h"
 #include <ShlObj.h>
 #include <spdlog/async.h>
 #include <spdlog/sinks/rotating_file_sink.h>
@@ -42,6 +43,18 @@ void onMessage(F4SE::MessagingInterface::Message* message) noexcept {
         case F4SE::MessagingInterface::kPreSaveGame: dg::beforeSave();break;
         case F4SE::MessagingInterface::kPostSaveGame: dg::afterSave();break;
         case F4SE::MessagingInterface::kGameDataReady:
+            try {
+                PWSTR known{};
+                if (FAILED(SHGetKnownFolderPath(FOLDERID_Documents,0,nullptr,&known)))
+                    throw std::runtime_error("Documents known folder unavailable");
+                const std::unique_ptr<wchar_t,decltype(&CoTaskMemFree)> owned(known,&CoTaskMemFree);
+                const auto directory=std::filesystem::path(owned.get())/"My Games"/"Fallout4VR"/"Mods_Config"/"DG_dialogue";
+                const auto path=directory/"DG_dialogue.ini";
+                dg::configurePanel(dg::loadPanelSettings(path));
+                spdlog::info("Panel placement loaded from {}",path.string());
+            } catch (const std::exception& error) {
+                spdlog::error("Panel settings unavailable; using defaults: {}",error.what());
+            }
             dg::ui::prepareFonts();
             if (dg::startRuntime()) spdlog::info("Dialogue UI registered; waiting for the loaded gameplay session");
             else spdlog::error("Dialogue requires RPS UI Framework with FocusedPanel API 1.0");

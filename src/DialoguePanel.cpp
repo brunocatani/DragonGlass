@@ -5,6 +5,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cfloat>
+#include <cmath>
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
@@ -38,6 +39,11 @@ std::optional<Selection> DialoguePanel::takeSelection() noexcept {
     std::unique_lock lock(commandMutex_,std::try_to_lock);
     if (!lock.owns_lock()) return {};
     return std::exchange(selection_,{});
+}
+std::optional<SkipRequest> DialoguePanel::takeSkip() noexcept {
+    std::unique_lock lock(commandMutex_,std::try_to_lock);
+    if (!lock.owns_lock()) return {};
+    return std::exchange(skip_,{});
 }
 void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1* frame,void* data) noexcept {
     if (!frame || !data || frame->structSize<sizeof(*frame)) return;
@@ -77,7 +83,9 @@ void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1* fram
         io.AddMousePosEvent(inside?frame->pointerPixelX/io.DisplayFramebufferScale.x:-FLT_MAX,
             inside?frame->pointerPixelY/io.DisplayFramebufferScale.y:-FLT_MAX);
         io.AddMouseButtonEvent(0,inside && frame->primaryDown);
-        io.AddMouseWheelEvent(0,inside?frame->scrollAxisY*7.f*io.DeltaTime:0);
+        // Apply the selected controller's vertical axis directly to the list
+        // below. ImGui's hover-based wheel routing ignores input over the name
+        // and other panel areas; panel focus is the intended routing boundary.
         auto* target=static_cast<ID3D11RenderTargetView*>(frame->renderTargetView);
         context->OMSetRenderTargets(1,&target,nullptr);
         ImGui_ImplDX11_NewFrame();ImGui::NewFrame();
@@ -86,13 +94,35 @@ void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1* fram
             ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoNav|ImGuiWindowFlags_NoScrollWithMouse|ImGuiWindowFlags_NoBackground);
         const auto& conversation=value->conversation;
         const bool waiting=conversation.stage==Stage::Waiting;
+        const bool showSkip=conversation.stage==Stage::Speaking && value->speechKey;
         if (!value->name.empty()) {
             ImGui::SetCursorPosX(8);
-            ImGui::PushFont(nullptr,28);ImGui::TextWrapped("%s",value->name.c_str());ImGui::PopFont();
+            ImGui::PushFont(nullptr,28);ImGui::PushTextWrapPos(io.DisplaySize.x-(showSkip?130.f:8.f));
+            ImGui::TextUnformatted(value->name.c_str());ImGui::PopTextWrapPos();ImGui::PopFont();
+        }
+        if (showSkip) {
+            if (!value->name.empty()) ImGui::SameLine();
+            ImGui::SetCursorPosX(io.DisplaySize.x-122.f);
+            ImGui::PushID(static_cast<int>(value->speechKey>>32));
+            ImGui::PushID(static_cast<int>(value->speechKey));
+            const auto p=ImGui::GetCursorScreenPos();
+            const bool clicked=ImGui::InvisibleButton("Skip",{114.f,34.f});
+            const bool hovered=inside && ImGui::IsItemHovered();
+            auto* draw=ImGui::GetWindowDrawList();
+            draw->AddRectFilled(p,{p.x+114.f,p.y+34.f},hovered?IM_COL32(190,190,190,245):IM_COL32(0,0,0,150));
+            draw->AddText(ImGui::GetFont(),28.f,{p.x+28.f,p.y+1.f},hovered?IM_COL32(42,42,42,255):ui::color(ui::green()),"Skip");
+            if (clicked && inside) {
+                std::unique_lock lock(self.commandMutex_,std::try_to_lock);
+                if (lock.owns_lock() && !self.skip_) self.skip_=SkipRequest{conversation.id,conversation.revision,value->speechKey};
+            }
+            ImGui::PopID();ImGui::PopID();
         }
         ImGui::BeginChild("Responses",{0,0},false,ImGuiWindowFlags_NoNav|ImGuiWindowFlags_NoBackground);
         if (graphics.session!=conversation.id || graphics.scene!=conversation.sceneId || graphics.action!=conversation.actionId || graphics.phase!=conversation.phase) {
             ImGui::SetScrollY(0);graphics.session=conversation.id;graphics.scene=conversation.sceneId;graphics.action=conversation.actionId;graphics.phase=conversation.phase;
+        } else if (inside && std::isfinite(frame->scrollAxisY)) {
+            const float delta=std::clamp(frame->scrollAxisY,-1.f,1.f)*900.f*io.DeltaTime;
+            if (delta!=0) ImGui::SetScrollY(std::clamp(ImGui::GetScrollY()-delta,0.f,ImGui::GetScrollMaxY()));
         }
         for (std::size_t i=0;i<value->choices.size();++i) {
             const auto& option=value->choices[i];

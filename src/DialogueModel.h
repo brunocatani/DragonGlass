@@ -14,9 +14,14 @@ struct Choice {
 };
 struct DialogueSnapshot {
     Conversation conversation;
+    std::uint64_t speechKey{};
     std::string name, spokenText;
     std::vector<Choice> choices;
     std::array<float,3> npcPosition{}, playerPosition{};
     float worldUnitsPerMeter{};
+};
+struct SkipRequest {
+    SessionId session{};
+    std::uint64_t revision{},speechKey{};
 };
 }

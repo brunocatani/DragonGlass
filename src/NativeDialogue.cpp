@@ -15,6 +15,7 @@ std::atomic_uint64_t pendingEntry{};
 std::uint64_t entryStartedMilliseconds{};
 std::uint32_t pendingGreetingInfo{}; // callback-owned, for cancellation of its own queued greeting
 bool menuCloseQueued{}; // game-thread service; one close per observed menu lifetime
+std::uint64_t lastServiceMilliseconds{}; // owned manager's native skip debounce clock
 // Published on the game callback; hooks may inspect the fixed identity set.
 // Engine pointers are never published. At most the owned session budget can
 // request deferred stops, so the queue cannot grow beyond this bounded set.
@@ -411,6 +412,7 @@ ReadResult snapshot(RE::PlayerCharacter* pc,RE::TESObjectREFR* actor,const Scene
     Speech line;
     result.stage=speech(actor,line);
     if (result.stage!=ReadStage::Ready) return result;
+    value.speechKey=line.key;
     if (line.response) {
         const char* spoken{};
         // CE8EF0 copies the original response text into this response's first
@@ -452,6 +454,7 @@ bool initialize() noexcept {
             guard(0xe9cbe0,{0x48,0x8b,0x41,0x10,0x48,0x85,0xc0,0x74,0x08}) &&
             guard(0xe9cc00,{0x48,0x8b,0x41,0x10,0x48,0x85,0xc0,0x74,0x06}) &&
             guard(0x1339220,{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10}) &&
+            guard(0xcea150,{0x4c,0x8b,0xdc,0x41,0x56,0x48,0x81,0xec,0x80,0,0,0}) &&
             guard(0xf27020,{0x4c,0x8b,0xdc,0x56,0x48,0x83,0xec,0x30}) &&
             guard(0x1bb8e0,{0x40,0x53,0x48,0x83,0xec,0x20}) &&
             guard(0x60c850,{0x48,0x89,0x5c,0x24,0x18,0x57,0x48,0x83,0xec,0x20}) &&
@@ -498,6 +501,20 @@ bool select(const Identity& identity,std::uint32_t nativeOption,std::uint32_t ex
     });
     if (row==value.choices.end()) return false;
     function<void(*)(RE::PlayerCharacter*,std::uint32_t)>(0xf27020)(player(),nativeOption);
+    return true;
+}
+bool skip(const Identity& identity,std::uint64_t expectedSpeech) {
+    if (!expectedSpeech || !matchingCurrent(identity) || hasParkedScene(identity.sceneId)) return false;
+    const auto observed=observeCurrent();
+    if (!observed || observed->identity!=identity || observed->stage!=Stage::Speaking || observed->speechKey!=expectedSpeech) return false;
+    auto* menu=manager();std::uint8_t choosing{};float elapsed{},minimum{};
+    if (!read(menu,0x55,choosing) || choosing || !read(menu,0x34,elapsed) ||
+        !read(image+0x3743860,minimum) || !std::isfinite(elapsed) || !std::isfinite(minimum) || elapsed<minimum) return false;
+    // Vanilla button dispatch CEA480 and DialogueMenu input 12ED517 both
+    // enter CEA150 while choices are unavailable. It fades the current line,
+    // respects native deferral, and lets the engine run its normal completion.
+    // Never stop the scene or set a player response to implement Skip.
+    function<void(*)(void*,std::uint32_t)>(0xcea150)(menu,0x71);
     return true;
 }
 std::optional<Observation> observe(const Identity& identity) {
@@ -654,6 +671,13 @@ bool serviceCurrent(const Identity& identity,bool allowInput) {
     void* layer{};
     if (!read(menu,0x20,layer)) return false;
     if (layer) releaseManagerLayer(menu);
+    const auto now=GetTickCount64();float elapsed{};
+    if (!read(menu,0x34,elapsed) || !std::isfinite(elapsed)) return false;
+    if (presentedScene.load(std::memory_order_acquire)==identity.sceneId && lastServiceMilliseconds) {
+        elapsed+=static_cast<float>(std::min<std::uint64_t>(now-lastServiceMilliseconds,100))/1000.f;
+        if (!write(menu,0x34,elapsed)) return false;
+    }
+    lastServiceMilliseconds=now;
     const std::uint8_t yes=1,no=0,allow=allowInput?1:0;
     const float zero=0;
     const bool ready=write(menu,0x4c,yes) && write(menu,0x53,yes) && write(menu,0x54,no) &&
@@ -759,6 +783,7 @@ void setOwnedPause(std::uint32_t sceneId,bool paused) noexcept {
     }
 }
 void resetOwnedPauses() noexcept {
+    lastServiceMilliseconds=0;
     pendingEntry.store(0,std::memory_order_release);pendingGreetingInfo=0;menuCloseQueued=false;
     presentedScene.store(0,std::memory_order_release);
     for (auto& slot:parkedScenes) {

@@ -113,7 +113,8 @@ void verify(Window& window,Gui& gui,const std::filesystem::path& output){
     settle();capture(L"01-single.png");app.command(dg::preview::ViewBoth);settle();capture(L"02-conversations.png");
     point(0);click();require(app.model().speaking()==0 && app.model().selections()==1,"Preview click did not reach the production renderer");
     point(1);require(app.model().focused()==1 && app.model().speaking()==0,"Preview interrupted an in-flight reply");capture(L"03-pending-handoff.png");
-    app.model().finishReply();settle();require(app.model().session(0).snapshot->conversation.phase==1,"Preview lost progress");
+    point(0,1055,17);click();require(app.model().speaking()<0,"Preview Skip button did not finish the current reply");
+    settle();require(app.model().session(0).snapshot->conversation.phase==1,"Preview lost progress");
     point(0);require(app.model().session(0).snapshot->conversation.stage==dg::Stage::Waiting,"Preview did not resume original dialogue");capture(L"04-resumed.png");
     app.model().distance(0,10);settle();require(app.model().session(0).open,"Preview left at exactly 10 meters");
     app.model().distance(0,10.1f);settle();require(!app.model().session(0).open && app.model().session(1).open,"Preview radius exit affected the wrong dialogue");capture(L"05-radius-exit.png");

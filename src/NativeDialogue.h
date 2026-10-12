@@ -50,6 +50,7 @@ std::uint32_t currentSceneId() noexcept;
 ReadResult current();
 ReadResult inspect(const Identity& identity);
 bool select(const Identity& identity,std::uint32_t nativeOption,std::uint32_t expectedInfo);
+bool skip(const Identity& identity,std::uint64_t expectedSpeech);
 bool installHooks() noexcept;
 void setPresentationReady(bool ready) noexcept;
 bool suspend(const Identity& identity);

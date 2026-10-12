@@ -52,7 +52,9 @@ int main() try {
     require(!panel.takeSelection(),"suspended panel accepted selection");
     panel.publish(snapshot);frame.pointerValid=1;
     frame.pointerPixelX=400.f*dg::panelPixelWidth/dg::panelLayoutWidth;
-    frame.pointerPixelY=350.f*dg::panelPixelHeight/dg::panelLayoutHeight;
+    // The list must scroll even when pointing at the NPC name, outside the
+    // child window that ImGui's ordinary wheel-hover routing would target.
+    frame.pointerPixelY=15.f*dg::panelPixelHeight/dg::panelLayoutHeight;
     frame.scrollAxisY=-1;
     for(unsigned i=0;i<100;++i)render();
     frame.scrollAxisY=0;
@@ -63,6 +65,27 @@ int main() try {
         finalReachable=option && option->option==3;
     }
     require(finalReachable,"long text made the final response unreachable after scrolling");
+    frame.pointerPixelY=15.f*dg::panelPixelHeight/dg::panelLayoutHeight;frame.scrollAxisY=1;
+    for(unsigned i=0;i<100;++i)render();
+    frame.pointerValid=0;frame.scrollAxisY=-1;
+    for(unsigned i=0;i<100;++i)render();
+    frame.scrollAxisY=0;click(300,55);
+    const auto firstAgain=panel.takeSelection();
+    require(firstAgain && firstAgain->option==0,"off-panel stick input moved the response list");
+    auto spoken=std::make_shared<dg::DialogueSnapshot>(*snapshot);
+    spoken->conversation.stage=dg::Stage::Speaking;spoken->speechKey=0x123400000001;
+    panel.publish(spoken);render();click(1055,17);
+    const auto skip=panel.takeSkip();
+    require(skip && skip->session==17 && skip->revision==8 && skip->speechKey==spoken->speechKey,"visible Skip button lost the current line identity");
+    require(!panel.takeSelection(),"Skip also selected a response");
+    frame.primaryDown=1;render();
+    auto nextLine=std::make_shared<dg::DialogueSnapshot>(*spoken);++nextLine->speechKey;++nextLine->conversation.revision;
+    panel.publish(nextLine);render();frame.primaryDown=0;render();
+    require(!panel.takeSkip(),"a held Skip click skipped the next spoken line");
+    frame.pointerValid=0;frame.primaryDown=1;render();frame.primaryDown=0;render();
+    require(!panel.takeSkip(),"off-panel Skip command was accepted");
+    panel.publish(snapshot);render();click(1055,17);
+    require(!panel.takeSkip(),"Skip remained actionable while waiting for a response");
     // Verify actual rendered output contains text pixels; this is a software
     // DX11 check, not proof of VR stereo/depth or native dialogue behavior.
     desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;

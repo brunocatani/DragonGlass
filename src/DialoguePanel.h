@@ -22,6 +22,7 @@ public:
     DialoguePanel& operator=(const DialoguePanel&)=delete;
     void publish(std::shared_ptr<const DialogueSnapshot> value) noexcept;
     std::optional<Selection> takeSelection() noexcept;
+    std::optional<SkipRequest> takeSkip() noexcept;
     static void RPSUI_CALL render(const rpsui::sdk::PanelRenderFrameV1*,void*) noexcept;
     [[nodiscard]] bool failed() const noexcept {return failed_.load();}
 private:
@@ -30,6 +31,7 @@ private:
     std::atomic<std::shared_ptr<const DialogueSnapshot>> snapshot_;
     std::mutex commandMutex_;
     std::optional<Selection> selection_;
+    std::optional<SkipRequest> skip_;
     std::atomic_bool failed_{};
 };
 }

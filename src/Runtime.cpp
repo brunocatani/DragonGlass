@@ -2,6 +2,7 @@
 #include "Runtime.h"
 #include "DialoguePanel.h"
 #include "DialogueRange.h"
+#include "PanelAnchor.h"
 #include "NativeDialogue.h"
 #include "RPSUICooperationApi.h"
 #include "RPSUIFocusedPanelApi.h"
@@ -23,6 +24,8 @@ struct Entry {
     std::unique_ptr<DialoguePanel> view;
     std::uint64_t panel{},sequence{},speechKey{};
     std::shared_ptr<DialogueSnapshot> snapshot;
+    PanelAnchor anchor;
+    std::uint64_t lastSkippedSpeech{};
     bool closing{},leaveRequested{},stopRequested{},needsRefresh{true};
 };
 struct State {
@@ -32,6 +35,7 @@ struct State {
     const rpsui::sdk::InputApiV1* input{};
     std::uint64_t owner{},subscription{},nextId{1};
     ConversationState controls;
+    PanelSettings panelSettings;
     std::vector<std::unique_ptr<Entry>> entries;
     std::array<std::uint32_t,capacity> attempted{};
     std::vector<SavedSession> restore;
@@ -113,11 +117,18 @@ Entry* adopt(const native::Observation& observed) {
         .sceneId=observed.identity.sceneId,.actionId=observed.identity.actionId,
         .phase=observed.identity.phase,.stage=observed.stage};
     value->view=std::make_unique<DialoguePanel>();
+    // A quest may replace SCEN while the same NPC exchange is still open.
+    // Preserve its established placement across that native handoff.
+    for (const auto& previous:s.entries) if (!previous->closing && previous->identity.actorId==observed.identity.actorId) {
+        value->anchor=previous->anchor;break;
+    }
+    if (!value->anchor.ready() && !value->anchor.initialize(observed.npcPosition,observed.playerPosition,s.panelSettings)) return nullptr;
     rpsui::sdk::PanelRegistrationV1 registration;
     std::snprintf(registration.panelId,sizeof(registration.panelId),"DGDialogue_%llu",value->conversation.id);
     std::snprintf(registration.displayName,sizeof(registration.displayName),"Dialogue %08X",observed.identity.actorId);
     registration.pixelWidth=panelPixelWidth;registration.pixelHeight=panelPixelHeight;
-    registration.defaultPhysicalWidth=80;registration.minimumPhysicalWidth=80;registration.maximumPhysicalWidth=80;
+    registration.defaultPhysicalWidth=s.panelSettings.widthMeters*unitsPerMeter;
+    registration.minimumPhysicalWidth=registration.maximumPhysicalWidth=registration.defaultPhysicalWidth;
     registration.flags=static_cast<unsigned>(rpsui::sdk::PanelFlagV1::Transparent)|
         static_cast<unsigned>(rpsui::sdk::PanelFlagV1::FixedSize);
     registration.sortOrder=100;registration.renderCallback=&DialoguePanel::render;registration.userData=value->view.get();
@@ -133,19 +144,10 @@ Entry* adopt(const native::Observation& observed) {
     return resultValue;
 }
 bool pose(Entry& value,const native::Observation& observation) {
-    const float dx=observation.playerPosition[0]-observation.npcPosition[0];
-    const float dy=observation.playerPosition[1]-observation.npcPosition[1];
-    const float length=std::hypot(dx,dy);
-    if (!std::isfinite(length) || length<1.f) return false;
+    if (!value.anchor.ready()) return false;
     rpsui::sdk::PanelPresentationV1 presentation;
     presentation.sequence=++value.sequence;presentation.open=1;
-    auto& p=presentation.pose;
-    p.front[0]=dx/length;p.front[1]=dy/length;p.front[2]=0;
-    p.right[0]=-p.front[1];p.right[1]=p.front[0];p.right[2]=0;
-    p.up[0]=0;p.up[1]=0;p.up[2]=1;
-    for (unsigned axis=0;axis<3;++axis) p.center[axis]=observation.npcPosition[axis]+p.right[axis]*70.f;
-    p.center[2]+=110.f;
-    p.physicalWidth=80;p.physicalHeight=80.f*panelPixelHeight/panelPixelWidth;
+    presentation.pose=value.anchor.at(observation.npcPosition);
     return state().api->submitPanelPresentation(state().owner,value.panel,&presentation)==rpsui::sdk::ResultV1::Ok;
 }
 Entry* presentCurrent(const native::Observation& current) {
@@ -162,6 +164,7 @@ Entry* presentCurrent(const native::Observation& current) {
     }
     if (!s.controls.active()) (void)s.controls.commit({0,value->conversation.id});
     if (value->identity!=current.identity) {
+        value->lastSkippedSpeech=0;
         value->identity=current.identity;
         value->conversation.actorId=current.identity.actorId;value->conversation.actionId=current.identity.actionId;
         value->conversation.phase=current.identity.phase;value->needsRefresh=true;
@@ -170,7 +173,7 @@ Entry* presentCurrent(const native::Observation& current) {
         value->conversation.stage=current.stage;value->needsRefresh=true;
     }
     if (value->speechKey!=current.speechKey) {
-        value->speechKey=current.speechKey;value->needsRefresh=true;
+        value->speechKey=current.speechKey;value->lastSkippedSpeech=0;value->needsRefresh=true;
     }
     if (current.readStage!=native::ReadStage::Ready && s.inputSequence>=s.nextFailureLog) {
         s.nextFailureLog=s.inputSequence+300;
@@ -339,6 +342,16 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
     }
     active=entry(s.controls.active());
     for (auto& value:s.entries) {
+        const auto skip=value->view->takeSkip();
+        if (skip && !value->closing && !value->leaveRequested && value->snapshot &&
+            value.get()==active && s.controls.focused()==value->conversation.id &&
+            value->conversation.stage==Stage::Speaking && skip->session==value->conversation.id &&
+            skip->revision==value->conversation.revision && skip->speechKey==value->speechKey &&
+            skip->speechKey!=value->lastSkippedSpeech && native::skip(value->identity,skip->speechKey)) {
+            value->lastSkippedSpeech=skip->speechKey;
+            spdlog::info("Dialogue skip requested actor={:08X} scene={:08X} speech={:016X}",
+                value->identity.actorId,value->identity.sceneId,skip->speechKey);
+        }
         const auto selection=value->view->takeSelection();
         if (!selection || value->closing || !value->snapshot) continue;
         if (s.controls.select(value->conversation,*selection)) {
@@ -398,6 +411,10 @@ void RPSUI_CALL onFrame(const rpsui::sdk::InputFrameV1* frame,void*) noexcept {
         if (!state().faulted.exchange(true)) spdlog::error("Dialogue callback failed; closing owned conversations on the game thread");
     }
 }
+}
+void configurePanel(const PanelSettings& settings) {
+    // Written before subscription; callbacks only read these immutable values.
+    if (!state().subscription) state().panelSettings=settings;
 }
 bool startRuntime() {
     auto& s=state();

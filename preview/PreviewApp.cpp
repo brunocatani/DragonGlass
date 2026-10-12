@@ -106,6 +106,7 @@ void App::draw(float width,float height){
         if(panels_[i].failed())throw std::runtime_error("Shared dialogue panel renderer failed");
         ImGui::Image(reinterpret_cast<ImTextureID>(targets_[i].resource.Get()),{panelWidth,panelHeight});
         if(const auto selection=panels_[i].takeSelection())(void)model_.select(i,*selection);
+        if(const auto skip=panels_[i].takeSkip())(void)model_.skip(i,*skip);
     }
     ImGui::EndChild();ImGui::End();down_=down;lastHover_=hover;
 }
