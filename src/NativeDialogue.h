@@ -25,11 +25,25 @@ struct Observation {
     std::uint64_t speechKey{};
     ReadStage readStage{ReadStage::Ready};
 };
+struct EntryDiagnostic {
+    std::uint32_t playerScene{},speaker{},speakerScene{},presentedScene{};
+    std::uint32_t pendingActor{},pendingScene{};
+    std::uint32_t sceneFlags{};
+    std::int32_t phase{-1};
+    bool managerActive{},inputLayer{},vanillaMenuOpen{};
+    ReadStage stage{ReadStage::NotInitialized};
+    bool operator==(const EntryDiagnostic&) const = default;
+};
+EntryDiagnostic entryDiagnostic();
+void releasePresentation(std::uint32_t sceneId) noexcept;
 bool initialize() noexcept;
 std::optional<Observation> observeCurrent();
 std::optional<Observation> observe(const Identity& identity);
 std::optional<std::uint32_t> nearbyCandidate(std::size_t& cursor);
-bool begin(std::uint32_t actorId);
+enum class BeginResult { Ineligible, Busy, Started };
+BeginResult begin(std::uint32_t actorId);
+bool entryPending() noexcept;
+bool completeEntry(bool providerReady=true);
 bool serviceCurrent(const Identity& identity,bool allowInput);
 std::optional<double> distanceMeters(std::uint32_t actorId);
 std::uint32_t currentSceneId() noexcept;

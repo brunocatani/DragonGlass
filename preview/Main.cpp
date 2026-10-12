@@ -107,7 +107,7 @@ void verify(Window& window,Gui& gui,const std::filesystem::path& output){
         ImGui_ImplDX11_NewFrame();ImGui::NewFrame();app.draw(1680,1000);ImGui::Render();window.output();
     };
     const auto settle=[&]{for(int i=0;i<3;++i)frame();};
-    const auto point=[&](int i,float x=400,float y=55){const auto r=app.panelRect(i);mouse={r.min.x+x/dg::panelPixelWidth*(r.max.x-r.min.x),r.min.y+y/dg::panelPixelHeight*(r.max.y-r.min.y)};settle();};
+    const auto point=[&](int i,float x=400,float y=55){const auto r=app.panelRect(i);mouse={r.min.x+x/dg::panelLayoutWidth*(r.max.x-r.min.x),r.min.y+y/dg::panelLayoutHeight*(r.max.y-r.min.y)};settle();};
     const auto click=[&]{down=true;frame();down=false;settle();};
     const auto capture=[&](const wchar_t* name){settle();ComPtr<ID3D11Texture2D> back;check(window.swap->GetBuffer(0,IID_PPV_ARGS(&back)),"Capture back buffer unavailable");dg::preview::savePng(window.device.Get(),window.context.Get(),back.Get(),output/name);};
     settle();capture(L"01-single.png");app.command(dg::preview::ViewBoth);settle();capture(L"02-conversations.png");

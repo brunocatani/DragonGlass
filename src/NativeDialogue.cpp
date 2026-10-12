@@ -1,12 +1,20 @@
 #include "PCH.h"
 #include "NativeDialogue.h"
 #include "NativeMemory.h"
+#include "DialogueEntry.h"
 
 namespace dg::native {
 namespace {
 bool initialized{};
 std::uintptr_t image{};
 std::atomic_bool presentationReady{};
+std::atomic_uint32_t presentedScene{};
+// The callback owns startup and its timestamp. Hooks only read the atomic pair;
+// no transient actor/INFO/process pointers survive a native call.
+std::atomic_uint64_t pendingEntry{};
+std::uint64_t entryStartedMilliseconds{};
+std::uint32_t pendingGreetingInfo{}; // callback-owned, for cancellation of its own queued greeting
+bool menuCloseQueued{}; // game-thread service; one close per observed menu lifetime
 // Published on the game callback; hooks may inspect the fixed identity set.
 // Engine pointers are never published. At most the owned session budget can
 // request deferred stops, so the queue cannot grow beyond this bounded set.
@@ -88,15 +96,18 @@ struct Scene {
     std::uint32_t count{};
     std::uint32_t phaseCount{};
 };
-bool readScene(void* address,Scene& scene) noexcept {
+bool readSceneDefinition(void* address,Scene& scene) noexcept {
     scene.address=address; scene.id=formId(address);
     return scene.id && formType(address,0x7e) && read(address,0x28,scene.flags) &&
         read(address,0xcc,scene.phase) && read(address,0x90,scene.actions) &&
         read(address,0xa0,scene.count) && read(address,0xa8,scene.quest) &&
-        read(address,0x40,scene.phaseCount) && scene.phase>=0 &&
-        static_cast<std::uint32_t>(scene.phase)<scene.phaseCount && (scene.flags&1) && !(scene.flags&0x100000) &&
+        read(address,0x40,scene.phaseCount) && scene.phaseCount &&
         scene.count<=4096 && (scene.count==0 || plausible(scene.actions)) &&
         plausible(reinterpret_cast<std::uintptr_t>(scene.quest));
+}
+bool readScene(void* address,Scene& scene) noexcept {
+    return readSceneDefinition(address,scene) && scene.phase>=0 &&
+        static_cast<std::uint32_t>(scene.phase)<scene.phaseCount && (scene.flags&1) && !(scene.flags&0x100000);
 }
 struct Action {
     void* address{};
@@ -139,18 +150,36 @@ bool managedContext() noexcept {
     // current-scene setter may run later in the same native entry sequence.
     // Cover that interval using the speaker's already-running scene.
     auto actor=target(manager());
+    const auto pending=pendingEntry.load(std::memory_order_acquire);
+    if (pending && actor && ownsDialogueEntry(static_cast<std::uint32_t>(pending>>32),
+        static_cast<std::uint32_t>(pending),formId(actor.get()),pc?formId(pc->GetCurrentScene()):0)) return true;
     return actor && readScene(actor->GetCurrentScene(),scene) && containsDialogue(scene) && !hasParkedScene(scene.id);
 }
 void managerUpdateHook(void* value) noexcept {
-    // This singleton's native update follows the crosshair and can skip phases
-    // when looking away. The replacement session manager owns that decision.
-    if (!managedContext()) originalManagerUpdate(value);
+    // CEA600 also attaches the initial NPC scene to the player (CEA968/CEAA22).
+    // Suppressing it merely because the speaker has a scene deadlocks entry:
+    // observeCurrent never sees a player scene, no panel is registered, and
+    // the native entry's controls never reach serviceCurrent's release path.
+    if (!presentationReady.load(std::memory_order_acquire)) {originalManagerUpdate(value);return;}
+    auto* pc=player();
+    const auto before=pc?formId(pc->GetCurrentScene()):0;
+    if (!ownsNativeDialogueUpdate(presentationReady.load(std::memory_order_acquire),before,
+        presentedScene.load(std::memory_order_acquire))) {
+        originalManagerUpdate(value);
+        const auto after=pc?formId(pc->GetCurrentScene()):0;
+        if (after && after!=before) {
+            try {spdlog::info("Native dialogue entry attached player scene={:08X}",after);} catch(...) {}
+        }
+    }
 }
 void showMenuHook() noexcept {
     if (!managedContext()) originalShowMenu();
 }
 void faceTargetHook(RE::PlayerCharacter* pc,RE::TESObjectREFR* actor,bool forced) noexcept {
-    if (!managedContext()) originalFaceTarget(pc,actor,forced);
+    const auto pending=pendingEntry.load(std::memory_order_acquire);
+    const bool starting=presentationReady.load(std::memory_order_acquire) && pending &&
+        formId(actor)==static_cast<std::uint32_t>(pending>>32);
+    if (!starting && !managedContext()) originalFaceTarget(pc,actor,forced);
 }
 bool dialogueGunPoseHook(RE::Actor* actor,std::uint32_t requestedPose) noexcept {
     // Only CE9CA0's entry call is intercepted. E561E0 dispatches a gun-pose
@@ -209,10 +238,71 @@ bool releaseManagerLayer(void* menu) noexcept {
     function<void(*)(void*)>(0xce9b80)(menu);
     return true;
 }
+bool vanillaMenuOpen() {
+    const auto* ui=RE::UI::GetSingleton();
+    static const RE::BSFixedString name("DialogueMenu");
+    return ui && ui->GetMenuOpen(name);
+}
+void closeVanillaMenu() {
+    if (!vanillaMenuOpen()) {menuCloseQueued=false;return;}
+    if (!menuCloseQueued) {
+        // The native hide message destroys DialogueMenu and releases its OWN
+        // +158 input layer and VR mode 5. Resetting MenuTopicManager's +20 layer
+        // cannot release those controls. Hide does not advance the scene.
+        function<void(*)()>(0x1339220)();menuCloseQueued=true;
+    }
+}
 void clearManagerInput(void* menu) noexcept {
     releaseManagerLayer(menu);
     const std::uint8_t no=0;
     (void)write(menu,0x53,no);(void)write(menu,0x55,no);
+}
+struct GreetingMode {
+    void* process;
+    std::uint8_t previous;
+    explicit GreetingMode(void* value):process(value),previous(function<std::uint8_t(*)(void*)>(0xe9cbe0)(value)) {
+        function<void(*)(void*,std::uint8_t)>(0xe9cc00)(process,1);
+    }
+    ~GreetingMode() {function<void(*)(void*,std::uint8_t)>(0xe9cc00)(process,previous);}
+    GreetingMode(const GreetingMode&)=delete;
+    GreetingMode& operator=(const GreetingMode&)=delete;
+};
+void abandonEntry(const char* reason) {
+    const auto pending=pendingEntry.load(std::memory_order_acquire);
+    if (!pending) return;
+    const auto actorId=static_cast<std::uint32_t>(pending>>32),sceneId=static_cast<std::uint32_t>(pending);
+    auto* pc=player();auto* menu=manager();auto speaker=target(menu);
+    auto* form=RE::TESForm::GetFormByID(actorId);
+    auto* actor=formType(form,0x41)?static_cast<RE::Actor*>(form):nullptr;
+    std::uint8_t active{};
+    // Never clean up a different quest/manual conversation. Keep suppression
+    // during native cleanup, then retire only this startup identity.
+    if (pc && menu && actor && read(menu,0x4c,active) && (!active || formId(speaker.get())==actorId) &&
+        (!pc->GetCurrentScene() || formId(pc->GetCurrentScene())==sceneId) &&
+        (!actor->GetCurrentScene() || formId(actor->GetCurrentScene())==sceneId)) {
+        Scene started;
+        if (!pc->GetCurrentScene() && readScene(actor->GetCurrentScene(),started))
+            pc->SetCurrentScene(static_cast<RE::BGSScene*>(started.address));
+        // Radius/provider loss can happen before the greeting has assigned the
+        // singleton speaker. Bind only its already-started scene for full exit.
+        if (pc->GetCurrentScene() && (!active || formId(speaker.get())!=actorId)) {
+            function<void(*)(void*,RE::TESObjectREFR*)>(0xceaf40)(menu,actor);
+            releaseManagerLayer(menu);
+            const std::uint8_t yes=1;(void)write(menu,0x4c,yes);active=1;
+        }
+        if (active) function<void(*)(void*,RE::TESObjectREFR*,RE::BGSScene*,bool)>(0xceb250)(menu,actor,pc->GetCurrentScene(),true);
+        else {
+            void* process{};void* high{};void* info{};
+            if (read(actor,0x300,process) && read(process,0x10,high) && read(high,0x400,info) &&
+                formType(info,0x4f) && formId(info)==pendingGreetingInfo) actor->StopCurrentDialogue(false);
+        }
+        if (formId(pc->GetCurrentScene())==sceneId) pc->SetCurrentScene(nullptr);
+        clearManagerInput(menu);
+        function<void(*)(void*,RE::TESObjectREFR*)>(0xceaf40)(menu,nullptr);
+        closeVanillaMenu();
+    }
+    pendingEntry.store(0,std::memory_order_release);pendingGreetingInfo=0;
+    spdlog::warn("Dialogue startup ended actor={:08X} scene={:08X} reason={}",actorId,sceneId,reason);
 }
 bool textCopy(const char* source,std::string& output) {
     output.clear();
@@ -355,6 +445,13 @@ bool initialize() noexcept {
             guard(0xce9b80,{0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x6c,0x24,0x18}) &&
             guard(0xceaf40,{0x48,0x89,0x54,0x24,0x10,0x53,0x48,0x83,0xec,0x60}) &&
             guard(0xceb250,{0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x6c,0x24,0x18}) &&
+            guard(0xdd9540,{0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9}) &&
+            guard(0x3d6ca0,{0x48,0x89,0x5c,0x24,0x18,0x56,0x48,0x83,0xec,0x40}) &&
+            guard(0x60cf70,{0x48,0x89,0x5c,0x24,0x10,0x57,0x48,0x83,0xec,0x30}) &&
+            guard(0xdceba0,{0x40,0x55,0x57,0x41,0x54,0x41,0x55,0x41,0x56}) &&
+            guard(0xe9cbe0,{0x48,0x8b,0x41,0x10,0x48,0x85,0xc0,0x74,0x08}) &&
+            guard(0xe9cc00,{0x48,0x8b,0x41,0x10,0x48,0x85,0xc0,0x74,0x06}) &&
+            guard(0x1339220,{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10}) &&
             guard(0xf27020,{0x4c,0x8b,0xdc,0x56,0x48,0x83,0xec,0x30}) &&
             guard(0x1bb8e0,{0x40,0x53,0x48,0x83,0xec,0x20}) &&
             guard(0x60c850,{0x48,0x89,0x5c,0x24,0x18,0x57,0x48,0x83,0xec,0x20}) &&
@@ -431,7 +528,7 @@ std::optional<Observation> observeCurrent() {
     return observe({formId(actor.get()),formId(pc->GetCurrentScene())});
 }
 std::optional<std::uint32_t> nearbyCandidate(std::size_t& cursor) {
-    if (!initialized) return std::nullopt;
+    if (!initialized || entryPending()) return std::nullopt;
     auto* pc=player();
     if (!pc || pc->GetCurrentScene() || inCombat(pc)) return std::nullopt;
     void* list{}; std::uintptr_t handles{}; std::uint32_t count{};
@@ -453,14 +550,103 @@ std::optional<std::uint32_t> nearbyCandidate(std::size_t& cursor) {
     }
     return std::nullopt;
 }
-bool begin(std::uint32_t actorId) {
-    if (!initialized) return false;
+BeginResult begin(std::uint32_t actorId) {
+    if (!initialized || entryPending() || !presentationReady.load(std::memory_order_acquire)) return BeginResult::Busy;
     auto* pc=player(); auto* actor=static_cast<RE::Actor*>(RE::TESForm::GetFormByID(actorId));
-    if (!pc || pc->GetCurrentScene() || !formType(actor,0x41) || actor->IsDead(false) || !actor->Get3D() ||
-        inCombat(actor) || inCombat(pc)) return false;
-    // Use the dialogue-specific virtual function, not general ActivateRef:
-    // proximity must not pickpocket, open a container, or run activation scripts.
-    return actor->SetDialoguewithPlayer(true,false,nullptr);
+    if (!pc || !formType(actor,0x41) || actor->IsDead(false)) return BeginResult::Ineligible;
+    if (!actor->Get3D() || pc->GetCurrentScene() || actor->GetCurrentScene() ||
+        inCombat(actor) || inCombat(pc) || talking(pc) || talking(actor)) return BeginResult::Busy;
+    auto* menu=manager();std::uint8_t active{};
+    if (!menu || !read(menu,0x4c,active) || active) return BeginResult::Busy;
+    void* process{};void* high{};
+    if (!read(actor,0x300,process) || !read(process,0x10,high) || !plausible(reinterpret_cast<std::uintptr_t>(high))) {
+        spdlog::info("Dialogue proximity unavailable actor={:08X} stage=high-process",actorId);return BeginResult::Busy;
+    }
+    if (!function<bool(*)(RE::Actor*)>(0xdd9540)(actor)) return BeginResult::Ineligible;
+    void* info{};
+    {
+        // Native greeting lookup applies the exclusive branch, INFO conditions
+        // and quest priority. DCEBA0 uses this same requested-greeting mode.
+        GreetingMode requested(process);
+        info=function<void*(*)(RE::Actor*)>(0x3d6ca0)(actor);
+    }
+    Scene destination;
+    if (!formType(info,0x4f)) {
+        spdlog::info("Dialogue proximity ineligible actor={:08X} stage=greeting",actorId);return BeginResult::Ineligible;
+    }
+    auto* linked=function<void*(*)(void*)>(0x60cf70)(info);
+    if (!readSceneDefinition(linked,destination) || !containsDialogue(destination) || (destination.flags&1) || hasParkedScene(destination.id)) {
+        spdlog::info("Dialogue proximity ineligible actor={:08X} info={:08X} linkedScene={:08X} stage=player-dialogue",
+            actorId,formId(info),formId(linked));return BeginResult::Ineligible;
+    }
+    pendingGreetingInfo=formId(info);
+    pendingEntry.store((static_cast<std::uint64_t>(actorId)<<32)|destination.id,std::memory_order_release);
+    entryStartedMilliseconds=GetTickCount64();
+    spdlog::info("Dialogue greeting startup actor={:08X} info={:08X} scene={:08X}",actorId,formId(info),destination.id);
+    // SetDialoguewithPlayer(true) only opens the menu. Native NPC activation
+    // (5A16FC/5A1986) and the post-player-greeting path (F2FDFA) call DCEBA0
+    // to speak the INFO; its normal response callback starts the linked SCEN.
+    // This talk-only path cannot pickpocket or dispatch generic OnActivate.
+    const bool accepted=function<bool(*)(RE::Actor*,void*,bool)>(0xdceba0)(actor,info,true);
+    if (!accepted) abandonEntry("greeting-rejected");
+    return accepted?BeginResult::Started:BeginResult::Ineligible;
+}
+bool entryPending() noexcept {return pendingEntry.load(std::memory_order_acquire)!=0;}
+bool completeEntry(bool providerReady) {
+    if (!initialized) return false;
+    auto* pc=player();auto* menu=manager();
+    if (!pc || !menu) return false;
+    const auto pending=pendingEntry.load(std::memory_order_acquire);
+    auto actor=target(menu);
+    if (pending) {
+        std::uint8_t managerActive{};
+        if (!read(menu,0x4c,managerActive)) {abandonEntry("manager-unreadable");return false;}
+        if (!managerActive) actor.reset();
+        const auto actorId=static_cast<std::uint32_t>(pending>>32),sceneId=static_cast<std::uint32_t>(pending);
+        if (!ownsDialogueEntry(actorId,sceneId,formId(actor.get()),formId(pc->GetCurrentScene()))) {
+            abandonEntry("native-context-replaced");return false;
+        }
+        auto* form=RE::TESForm::GetFormByID(actorId);
+        const auto distance=distanceMeters(actorId);
+        if (!providerReady || !formType(form,0x41) || !distance || *distance>10.0) {
+            abandonEntry(!providerReady?"provider-lost":"actor-left");return false;
+        }
+        RE::NiPointer<RE::TESObjectREFR> pendingActor(static_cast<RE::Actor*>(form));
+        if (pendingActor->GetCurrentScene() && formId(pendingActor->GetCurrentScene())!=sceneId) {
+            abandonEntry("actor-scene-replaced");return false;
+        }
+        if (static_cast<RE::Actor*>(pendingActor.get())->IsDead(false) || inCombat(static_cast<RE::Actor*>(pendingActor.get())) || inCombat(pc)) {
+            abandonEntry("actor-unavailable");return false;
+        }
+        Scene started;
+        if (readScene(pendingActor->GetCurrentScene(),started) && started.id==sceneId && containsDialogue(started)) {
+            if (!actor) {
+                function<void(*)(void*,RE::TESObjectREFR*)>(0xceaf40)(menu,pendingActor.get());
+                releaseManagerLayer(menu);
+                const std::uint8_t yes=1;(void)write(menu,0x4c,yes);
+                actor=pendingActor;
+            }
+            if (!pc->GetCurrentScene()) pc->SetCurrentScene(static_cast<RE::BGSScene*>(started.address));
+        } else if (entryExpired(GetTickCount64()-entryStartedMilliseconds,talking(pendingActor.get()) || talking(pc))) {
+            abandonEntry("scene-did-not-start");return false;
+        }
+    }
+    if (!providerReady || !presentationReady.load(std::memory_order_acquire)) return false;
+    if (pc->GetCurrentScene()) return true;
+    std::uint8_t active{};
+    if (!read(menu,0x4c,active) || !active) return false;
+    Scene scene;
+    if (!actor || !formType(actor.get(),0x41) || static_cast<RE::Actor*>(actor.get())->IsDead(false) ||
+        !actor->Get3D() || !readScene(actor->GetCurrentScene(),scene) ||
+        !containsDialogue(scene) || hasParkedScene(scene.id)) return false;
+    // This is the same actor-scene -> player-scene transfer performed by
+    // CEA600 at CEA968 and CEAA22. Proximity is independent of the crosshair,
+    // so waiting for its crosshair branch would strand an accepted request.
+    // The scene is already running: do not start/reset it or advance its phase.
+    pc->SetCurrentScene(static_cast<RE::BGSScene*>(scene.address));
+    const bool attached=formId(pc->GetCurrentScene())==scene.id;
+    if (attached) spdlog::info("Dialogue entry bound speaker={:08X} scene={:08X} phase={}",formId(actor.get()),scene.id,scene.phase);
+    return attached;
 }
 bool serviceCurrent(const Identity& identity,bool allowInput) {
     if (!matchingCurrent(identity)) return false;
@@ -470,8 +656,47 @@ bool serviceCurrent(const Identity& identity,bool allowInput) {
     if (layer) releaseManagerLayer(menu);
     const std::uint8_t yes=1,no=0,allow=allowInput?1:0;
     const float zero=0;
-    return write(menu,0x4c,yes) && write(menu,0x53,yes) && write(menu,0x54,no) &&
+    const bool ready=write(menu,0x4c,yes) && write(menu,0x53,yes) && write(menu,0x54,no) &&
         write(menu,0x55,allow) && write(menu,0x2c,zero);
+    if (ready && presentedScene.exchange(identity.sceneId,std::memory_order_acq_rel)!=identity.sceneId) {
+        void* remainingLayer{};(void)read(menu,0x20,remainingLayer);
+        spdlog::info("Dialogue panel owns scene={:08X} managerInputLayer={} vanillaMenuOpen={}",
+            identity.sceneId,remainingLayer!=nullptr,vanillaMenuOpen());
+    }
+    if (ready) {
+        closeVanillaMenu();
+        const auto pending=pendingEntry.load(std::memory_order_acquire);
+        if (static_cast<std::uint32_t>(pending)==identity.sceneId &&
+            static_cast<std::uint32_t>(pending>>32)==identity.actorId) {
+            pendingEntry.store(0,std::memory_order_release);pendingGreetingInfo=0;
+        }
+    }
+    return ready;
+}
+EntryDiagnostic entryDiagnostic() {
+    EntryDiagnostic value;value.presentedScene=presentedScene.load(std::memory_order_acquire);
+    const auto pending=pendingEntry.load(std::memory_order_acquire);
+    value.pendingActor=static_cast<std::uint32_t>(pending>>32);value.pendingScene=static_cast<std::uint32_t>(pending);
+    if (!initialized) return value;
+    value.vanillaMenuOpen=vanillaMenuOpen();
+    auto* pc=player();if (!pc) {value.stage=ReadStage::Player;return value;}
+    auto* menu=manager();if (!menu) {value.stage=ReadStage::Manager;return value;}
+    void* layer{};std::uint8_t active{};
+    (void)read(menu,0x20,layer);(void)read(menu,0x4c,active);
+    value.inputLayer=layer!=nullptr;value.managerActive=active!=0;
+    auto* scene=pc->GetCurrentScene();value.playerScene=formId(scene);
+    auto actor=target(menu);
+    if (!actor) {value.stage=ReadStage::Speaker;return value;}
+    value.speaker=formId(actor.get());value.speakerScene=formId(actor->GetCurrentScene());
+    Scene observed;
+    if (!readScene(scene?scene:actor->GetCurrentScene(),observed)) {value.stage=ReadStage::Scene;return value;}
+    value.sceneFlags=observed.flags;value.phase=observed.phase;
+    value.stage=!scene?ReadStage::Scene:containsDialogue(observed)?ReadStage::Ready:ReadStage::Action;
+    return value;
+}
+void releasePresentation(std::uint32_t sceneId) noexcept {
+    // Cleanup of an older scene must not release a newer scene's ownership.
+    presentedScene.compare_exchange_strong(sceneId,0,std::memory_order_acq_rel);
 }
 std::optional<double> distanceMeters(std::uint32_t actorId) {
     auto* pc=player();auto* form=RE::TESForm::GetFormByID(actorId);
@@ -515,7 +740,10 @@ bool installHooks() noexcept {
         return true;
     } catch(...) {return false;}
 }
-void setPresentationReady(bool ready) noexcept {presentationReady.store(ready,std::memory_order_release);}
+void setPresentationReady(bool ready) noexcept {
+    presentationReady.store(ready,std::memory_order_release);
+    if (!ready) presentedScene.store(0,std::memory_order_release);
+}
 void setOwnedPause(std::uint32_t sceneId,bool paused) noexcept {
     if (!sceneId) return;
     for (auto& slot:parkedScenes) if (slot.load()==sceneId) {
@@ -531,6 +759,8 @@ void setOwnedPause(std::uint32_t sceneId,bool paused) noexcept {
     }
 }
 void resetOwnedPauses() noexcept {
+    pendingEntry.store(0,std::memory_order_release);pendingGreetingInfo=0;menuCloseQueued=false;
+    presentedScene.store(0,std::memory_order_release);
     for (auto& slot:parkedScenes) {
         slot=0;
     }
@@ -551,7 +781,7 @@ bool suspend(const Identity& identity) {
     clearManagerInput(menu);
     function<void(*)(void*,RE::TESObjectREFR*)>(0xceaf40)(menu,nullptr);
     pc->SetCurrentScene(nullptr);
-    if (!pc->GetCurrentScene()) return true;
+    if (!pc->GetCurrentScene()) {releasePresentation(identity.sceneId);return true;}
     // A failed detach must not leave a live native scene parked indefinitely.
     setOwnedPause(identity.sceneId,false);
     spdlog::error("Dialogue detach failed scene={:08X}",identity.sceneId);
@@ -584,7 +814,11 @@ static bool bindContext(const Identity& identity,bool requireUnpaused) {
     spdlog::error("Dialogue resume failed scene={:08X}; retained suspended session",identity.sceneId);
     return false;
 }
-bool resume(const Identity& identity) {return bindContext(identity,true);}
+bool resume(const Identity& identity) {
+    if (entryPending()) return false;
+    if (!bindContext(identity,true)) return false;
+    presentedScene.store(identity.sceneId,std::memory_order_release);return true;
+}
 bool leave(const Identity& identity) {
     if (!matchingCurrent(identity)) {
         // A radius exit must also work for a retained scene paused by a script.
@@ -597,18 +831,24 @@ bool leave(const Identity& identity) {
     setOwnedPause(identity.sceneId,false);
     function<void(*)(void*,RE::TESObjectREFR*,RE::BGSScene*,bool)>(0xceb250)(menu,actor.get(),scene,true);
     if (formId(pc->GetCurrentScene())==identity.sceneId) pc->SetCurrentScene(nullptr);
+    releasePresentation(identity.sceneId);
+    const auto pending=pendingEntry.load(std::memory_order_acquire);
+    if (static_cast<std::uint32_t>(pending)==identity.sceneId &&
+        static_cast<std::uint32_t>(pending>>32)==identity.actorId) {
+        pendingEntry.store(0,std::memory_order_release);pendingGreetingInfo=0;
+    }
     return true;
 }
 bool completeStop(const Identity& identity) {
     auto* pc=player();
     auto* scene=RE::TESForm::GetFormByID(identity.sceneId);
     if (!pc || !originalSceneActive) return false;
-    if (!scene) {setOwnedPause(identity.sceneId,false);return true;}
+    if (!scene) {setOwnedPause(identity.sceneId,false);releasePresentation(identity.sceneId);return true;}
     if (!formType(scene,0x7e)) return false;
     if (pc->GetCurrentScene() && formId(pc->GetCurrentScene())!=identity.sceneId) return false;
     std::uint32_t flags{};
     if (!read(scene,0x28,flags)) return false;
-    if (!(flags&1)) {setOwnedPause(identity.sceneId,false);return true;}
+    if (!(flags&1)) {setOwnedPause(identity.sceneId,false);releasePresentation(identity.sceneId);return true;}
     if (!pc->GetCurrentScene()) pc->SetCurrentScene(reinterpret_cast<RE::BGSScene*>(scene));
     // Action cleanup consults the shared speaker as well as the player scene.
     // Bind the stopped scene's own actor before running its native cleanup.
@@ -624,6 +864,7 @@ bool completeStop(const Identity& identity) {
         clearManagerInput(menu);
         function<void(*)(void*,RE::TESObjectREFR*)>(0xceaf40)(menu,nullptr);
     }
+    releasePresentation(identity.sceneId);
     return true;
 }
 }

@@ -43,6 +43,9 @@ struct State {
     std::atomic_bool saving{};
     DWORD thread{};
     native::ReadStage lastReadStage{native::ReadStage::Ready};
+    native::EntryDiagnostic lastEntryDiagnostic;
+    std::uint64_t nextEntryLog{};
+    std::uint64_t nextDiscoveryFrame{};
     std::uint64_t nextFocusLog{},nextFailureLog{},inputSequence{};
     int readiness{-1};
     State() {entries.reserve(capacity);restore.reserve(capacity);}
@@ -83,6 +86,7 @@ void close(Entry& value) {
     if (value.closing) return;
     auto& s=state();
     value.closing=true;value.conversation.stage=Stage::Ended;
+    native::releasePresentation(value.identity.sceneId);
     s.controls.forget(value.conversation.id);
     rpsui::sdk::PanelPresentationV1 presentation;
     presentation.sequence=++value.sequence;
@@ -144,6 +148,44 @@ bool pose(Entry& value,const native::Observation& observation) {
     p.physicalWidth=80;p.physicalHeight=80.f*panelPixelHeight/panelPixelWidth;
     return state().api->submitPanelPresentation(state().owner,value.panel,&presentation)==rpsui::sdk::ResultV1::Ok;
 }
+Entry* presentCurrent(const native::Observation& current) {
+    auto& s=state();auto* value=adopt(current);
+    if (!value) {(void)native::leave(current.identity);return nullptr;}
+    if (auto* previous=entry(s.controls.active());previous && previous!=value) {
+        if (previous->conversation.stage==Stage::Waiting && native::observe(previous->identity)) {
+            native::setOwnedPause(previous->identity.sceneId,true);
+            previous->conversation.stage=Stage::Suspended;publish(*previous);
+            (void)s.controls.commit({previous->conversation.id,0});
+        } else {
+            native::setOwnedPause(previous->identity.sceneId,false);close(*previous);
+        }
+    }
+    if (!s.controls.active()) (void)s.controls.commit({0,value->conversation.id});
+    if (value->identity!=current.identity) {
+        value->identity=current.identity;
+        value->conversation.actorId=current.identity.actorId;value->conversation.actionId=current.identity.actionId;
+        value->conversation.phase=current.identity.phase;value->needsRefresh=true;
+    }
+    if (value->conversation.stage!=current.stage) {
+        value->conversation.stage=current.stage;value->needsRefresh=true;
+    }
+    if (value->speechKey!=current.speechKey) {
+        value->speechKey=current.speechKey;value->needsRefresh=true;
+    }
+    if (current.readStage!=native::ReadStage::Ready && s.inputSequence>=s.nextFailureLog) {
+        s.nextFailureLog=s.inputSequence+300;
+        spdlog::warn("Spoken-line read stopped at stage {} actor={:08X}",
+            static_cast<unsigned>(current.readStage),current.identity.actorId);
+    }
+    // Native startup remains authoritative until content and a visible pose
+    // are accepted. Never suppress its update on provider readiness alone.
+    if (!pose(*value,current) || !native::serviceCurrent(current.identity,current.stage==Stage::Waiting)) {
+        value->leaveRequested=true;
+        spdlog::error("Dialogue presentation/ownership rejected actor={:08X} scene={:08X}",
+            current.identity.actorId,current.identity.sceneId);
+    }
+    return value;
+}
 bool reset() {
     auto& s=state();
     std::unique_lock lock(s.persistenceMutex,std::try_to_lock);
@@ -151,7 +193,7 @@ bool reset() {
     native::setPresentationReady(false);
     native::resetOwnedPauses();
     for (const auto& saved:s.restore) if (saved.paused) native::setOwnedPause(saved.scene,true);
-    s.controls.reset();s.attempted={};s.discoveryCursor=0;
+    s.controls.reset();s.attempted={};s.discoveryCursor=0;s.nextDiscoveryFrame=0;
     for (auto& value:s.entries) close(*value);
     retire();
     return true;
@@ -193,6 +235,7 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
     // once into the shared player context. No further discovery is allowed.
     if (!providerReady) for (auto& value:s.entries) if (!value->closing) value->leaveRequested=true;
     native::setPresentationReady(providerReady || !s.entries.empty());
+    if (frame.ready || !providerReady) (void)native::completeEntry(providerReady);
     if (!frame.ready) {s.controls.focus(0);return;}
 
     std::vector<SavedSession> restored;
@@ -220,39 +263,20 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
     }
     const auto current=native::observeCurrent();
     if (current) {
-        if (auto* value=adopt(*current)) {
-            if (auto* previous=entry(s.controls.active());previous && previous!=value) {
-                if (previous->conversation.stage==Stage::Waiting && native::observe(previous->identity)) {
-                    native::setOwnedPause(previous->identity.sceneId,true);
-                    previous->conversation.stage=Stage::Suspended;publish(*previous);
-                    (void)s.controls.commit({previous->conversation.id,0});
-                } else {
-                    native::setOwnedPause(previous->identity.sceneId,false);close(*previous);
-                }
-            }
-            if (!s.controls.active()) (void)s.controls.commit({0,value->conversation.id});
-            if (value->identity!=current->identity) {
-                value->identity=current->identity;
-                value->conversation.actorId=current->identity.actorId;value->conversation.actionId=current->identity.actionId;
-                value->conversation.phase=current->identity.phase;value->needsRefresh=true;
-            }
-            if (value->conversation.stage!=current->stage) {
-                value->conversation.stage=current->stage;value->needsRefresh=true;
-            }
-            if (value->speechKey!=current->speechKey) {
-                value->speechKey=current->speechKey;value->needsRefresh=true;
-            }
-            if (current->readStage!=native::ReadStage::Ready && frame.sequence>=s.nextFailureLog) {
-                s.nextFailureLog=frame.sequence+300;
-                spdlog::warn("Spoken-line read stopped at stage {} actor={:08X}",
-                    static_cast<unsigned>(current->readStage),current->identity.actorId);
-            }
-            (void)native::serviceCurrent(current->identity,current->stage==Stage::Waiting);
-        } else {
-            (void)native::leave(current->identity);
-        }
+        (void)presentCurrent(*current);
     } else if (auto* old=entry(s.controls.active()); old && native::currentSceneId()!=old->identity.sceneId) {
         native::setOwnedPause(old->identity.sceneId,false);close(*old);
+    }
+    if (!current) {
+        const auto diagnostic=native::entryDiagnostic();
+        if ((diagnostic.pendingActor || diagnostic.managerActive || diagnostic.inputLayer || diagnostic.playerScene) &&
+            (diagnostic!=s.lastEntryDiagnostic || frame.sequence>=s.nextEntryLog)) {
+            s.lastEntryDiagnostic=diagnostic;s.nextEntryLog=frame.sequence+300;
+            spdlog::info("Dialogue entry waiting: stage={} playerScene={:08X} speaker={:08X} speakerScene={:08X} presented={:08X} managerActive={} inputLayer={} vanillaMenuOpen={} phase={} flags={:X} pendingActor={:08X} pendingScene={:08X}",
+                static_cast<unsigned>(diagnostic.stage),diagnostic.playerScene,diagnostic.speaker,diagnostic.speakerScene,
+                diagnostic.presentedScene,diagnostic.managerActive,diagnostic.inputLayer,diagnostic.vanillaMenuOpen,diagnostic.phase,diagnostic.sceneFlags,
+                diagnostic.pendingActor,diagnostic.pendingScene);
+        }
     }
     if (const auto stop=native::takeStopRequest()) if (auto* value=sceneEntry(stop)) {
         value->stopRequested=true;value->leaveRequested=true;
@@ -329,16 +353,24 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
             }
         }
     }
-    if (providerReady && !active && !focused && s.entries.size()<capacity) {
+    if (providerReady && !native::entryPending() && !active && !focused && s.entries.size()<capacity && frame.sequence>=s.nextDiscoveryFrame) {
         if (const auto candidate=native::nearbyCandidate(s.discoveryCursor)) {
             const bool known=std::any_of(s.entries.begin(),s.entries.end(),[&](const auto& value) {
                 return value->identity.actorId==*candidate && !value->closing;
             });
             if (!known && std::find(s.attempted.begin(),s.attempted.end(),*candidate)==s.attempted.end()) {
-                s.attempted[s.attemptCursor++%capacity]=*candidate;
-                const bool accepted=native::begin(*candidate);
-                spdlog::info("Dialogue proximity request actor={:08X} accepted={} scene={:08X}",
-                    *candidate,accepted,native::currentSceneId());
+                const auto result=native::begin(*candidate);
+                // Ambient speech/loading is temporary. Do not blacklist an
+                // otherwise eligible NPC until the player leaves the radius.
+                if (result==native::BeginResult::Busy) s.nextDiscoveryFrame=frame.sequence+90;
+                else {
+                    s.attempted[s.attemptCursor++%capacity]=*candidate;
+                    spdlog::info("Dialogue proximity request actor={:08X} accepted={} scene={:08X}",
+                        *candidate,result==native::BeginResult::Started,native::currentSceneId());
+                }
+                if (result==native::BeginResult::Started && native::completeEntry()) {
+                    if (const auto entered=native::observeCurrent()) (void)presentCurrent(*entered);
+                }
             }
         }
     }

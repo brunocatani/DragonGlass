@@ -67,12 +67,15 @@ void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1* fram
         }
         ImGui::SetCurrentContext(graphics.context);
         auto& io=ImGui::GetIO();
-        io.DisplaySize={static_cast<float>(frame->pixelWidth),static_cast<float>(frame->pixelHeight)};
+        if (!frame->pixelWidth || !frame->pixelHeight) return;
+        io.DisplaySize={static_cast<float>(panelLayoutWidth),static_cast<float>(panelLayoutHeight)};
+        io.DisplayFramebufferScale={frame->pixelWidth/io.DisplaySize.x,frame->pixelHeight/io.DisplaySize.y};
         io.DeltaTime=std::clamp(frame->deltaSeconds,1.f/240.f,0.1f);
         const bool inside=frame->pointerValid && frame->pointerPixelX>=0 && frame->pointerPixelY>=0 &&
-            frame->pointerPixelX<io.DisplaySize.x && frame->pointerPixelY<io.DisplaySize.y;
+            frame->pointerPixelX<frame->pixelWidth && frame->pointerPixelY<frame->pixelHeight;
         io.MouseDrawCursor=inside;
-        io.AddMousePosEvent(inside?frame->pointerPixelX:-FLT_MAX,inside?frame->pointerPixelY:-FLT_MAX);
+        io.AddMousePosEvent(inside?frame->pointerPixelX/io.DisplayFramebufferScale.x:-FLT_MAX,
+            inside?frame->pointerPixelY/io.DisplayFramebufferScale.y:-FLT_MAX);
         io.AddMouseButtonEvent(0,inside && frame->primaryDown);
         io.AddMouseWheelEvent(0,inside?frame->scrollAxisY*7.f*io.DeltaTime:0);
         auto* target=static_cast<ID3D11RenderTargetView*>(frame->renderTargetView);

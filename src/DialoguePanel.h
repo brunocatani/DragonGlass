@@ -7,7 +7,10 @@
 #include <optional>
 
 namespace dg {
-inline constexpr unsigned panelPixelWidth=1120, panelPixelHeight=400;
+// RPS accepts textures at least 640 x 480. Keep the approved logical layout
+// and physical aspect unchanged while rendering it into a supported texture.
+inline constexpr unsigned panelLayoutWidth=1120, panelLayoutHeight=400;
+inline constexpr unsigned panelPixelWidth=1344, panelPixelHeight=480;
 // One context per registered panel. The game thread owns registration and
 // immutable snapshots; only the render callback touches the graphics state.
 // Destroy only after the framework's safe retirement returns Ok.

@@ -1,10 +1,23 @@
 #include "PCH.h"
 #include "Runtime.cpp"
+#include "DialogueEntry.h"
+#include "FrameworkRuntime.h"
 #include <iostream>
 #include <map>
 
-// Exercise the actual coordinator against value-based engine and panel fakes.
+// Exercise the actual coordinator and RPS registration/presentation contracts.
 // No hooks, native addresses, game settings, GPU calls, or production data.
+namespace rpsui::input {
+bool start() noexcept {return true;}
+bool installed() noexcept {return true;}
+bool rawButton(unsigned,unsigned) noexcept {return false;}
+bool captureHost(unsigned,bool,bool,bool) noexcept {return true;}
+void beginHostFrame() noexcept {}
+void endHostFrame() noexcept {}
+}
+namespace rpsui::render::SceneDepthCapture {
+void SetCaptureRequested(bool) noexcept {}
+}
 namespace REL {
 bool testRunning{};
 Module::Module() {}
@@ -20,12 +33,14 @@ struct NativeScene {
     bool valid{true},parked{};
 };
 std::map<std::uint32_t,NativeScene> scenes;
-std::uint32_t current{},stopRequest{};
+std::uint32_t current{},stopRequest{},pendingScene{},presentedScene{},candidate{};
 std::vector<std::uint32_t> exits,suspends,resumes;
 struct Panel {void* context{};bool open{};rpsui::sdk::PanelPoseV1 pose;};
 std::map<std::uint64_t,Panel> panels;
-std::uint64_t nextPanel{1},focus{};
-bool retireBusy{},providerReady{true},resumeFailure{},leaveFailure{};
+std::uint64_t focus{};
+bool retireBusy{},providerReady{true},resumeFailure{},leaveFailure{},presentationFailure{},serviceBeforePose{};
+bool deferEntry{},busyEntry{};
+unsigned beginCount{};
 std::optional<dg::Selection> clicked;
 void require(bool condition,const char* message) {if(!condition) throw std::runtime_error(message);}
 }
@@ -43,6 +58,15 @@ namespace dg::native {
 bool initialize() noexcept {return true;}
 bool installHooks() noexcept {return true;}
 void setPresentationReady(bool) noexcept {}
+void releasePresentation(std::uint32_t scene) noexcept {if(fixture::presentedScene==scene)fixture::presentedScene=0;}
+EntryDiagnostic entryDiagnostic() {return {.playerScene=fixture::current,.presentedScene=fixture::presentedScene};}
+bool entryPending() noexcept {return fixture::pendingScene!=0;}
+bool completeEntry(bool providerReady) {
+    if(!providerReady){fixture::pendingScene=0;return false;}
+    if(fixture::current)return true;
+    if(!fixture::pendingScene || fixture::deferEntry)return false;
+    fixture::current=std::exchange(fixture::pendingScene,0);return true;
+}
 std::uint32_t currentSceneId() noexcept {return fixture::current;}
 std::optional<Observation> observe(const Identity& id) {
     auto found=fixture::scenes.find(id.sceneId);
@@ -67,20 +91,24 @@ bool select(const Identity& id,std::uint32_t,std::uint32_t) {
     if (fixture::current!=id.sceneId) return false;
     fixture::scenes.at(id.sceneId).observation.stage=Stage::Speaking;return true;
 }
-bool serviceCurrent(const Identity& id,bool) {return fixture::current==id.sceneId;}
+bool serviceCurrent(const Identity& id,bool) {
+    if(!std::any_of(fixture::panels.begin(),fixture::panels.end(),[](const auto& p){return p.second.open;}))fixture::serviceBeforePose=true;
+    if(fixture::current!=id.sceneId)return false;
+    fixture::presentedScene=id.sceneId;return true;
+}
 void setOwnedPause(std::uint32_t scene,bool paused) noexcept {
     if (const auto it=fixture::scenes.find(scene);it!=fixture::scenes.end()) it->second.parked=paused;
 }
-void resetOwnedPauses() noexcept {for(auto& [id,value]:fixture::scenes) value.parked=false;}
+void resetOwnedPauses() noexcept {for(auto& [id,value]:fixture::scenes) value.parked=false;fixture::presentedScene=0;fixture::pendingScene=0;}
 bool suspend(const Identity& id) {
     auto& scene=fixture::scenes.at(id.sceneId);
     if (fixture::current!=id.sceneId || scene.observation.stage!=Stage::Waiting) return false;
-    fixture::suspends.push_back(id.sceneId);scene.parked=true;fixture::current=0;return true;
+    fixture::suspends.push_back(id.sceneId);scene.parked=true;fixture::current=0;releasePresentation(id.sceneId);return true;
 }
 bool resume(const Identity& id) {
     auto& scene=fixture::scenes.at(id.sceneId);
     if (fixture::resumeFailure || fixture::current || !scene.valid) return false;
-    fixture::resumes.push_back(id.sceneId);scene.parked=false;fixture::current=id.sceneId;return true;
+    fixture::resumes.push_back(id.sceneId);scene.parked=false;fixture::current=id.sceneId;fixture::presentedScene=id.sceneId;return true;
 }
 bool leave(const Identity& id) {
     if(fixture::leaveFailure || (fixture::current && fixture::current!=id.sceneId)) return false;
@@ -92,26 +120,38 @@ bool completeStop(const Identity& id) {
     if(fixture::current && fixture::current!=id.sceneId)return false;
     fixture::current=id.sceneId;return leave(id);
 }
-std::optional<std::uint32_t> nearbyCandidate(std::size_t&) {return {};}
-bool begin(std::uint32_t) {return false;}
+std::optional<std::uint32_t> nearbyCandidate(std::size_t&) {return fixture::candidate?std::optional(fixture::candidate):std::nullopt;}
+BeginResult begin(std::uint32_t actor) {
+    ++fixture::beginCount;
+    if(fixture::busyEntry)return BeginResult::Busy;
+    for(const auto& [id,scene]:fixture::scenes)if(scene.observation.identity.actorId==actor){fixture::pendingScene=id;return BeginResult::Started;}
+    return BeginResult::Ineligible;
+}
 std::optional<double> distanceMeters(std::uint32_t) {return 2.0;}
 }
 namespace {
 using namespace rpsui::sdk;
 bool RPSUI_CALL ready() noexcept {return fixture::providerReady;}
-ResultV1 RPSUI_CALL registerPanel(std::uint64_t,const PanelRegistrationV1* registration,std::uint64_t* handle) noexcept {
-    *handle=fixture::nextPanel++;fixture::panels[*handle].context=registration->userData;return ResultV1::Ok;
+ResultV1 RPSUI_CALL registerPanel(std::uint64_t owner,const PanelRegistrationV1* registration,std::uint64_t* handle) noexcept {
+    const auto result=rpsui::FrameworkRuntime::get().registerFocusedPanel(owner,*registration,*handle);
+    if(result==ResultV1::Ok)fixture::panels[*handle].context=registration->userData;
+    return result;
 }
-ResultV1 RPSUI_CALL present(std::uint64_t,std::uint64_t handle,const PanelPresentationV1* value) noexcept {
+ResultV1 RPSUI_CALL present(std::uint64_t owner,std::uint64_t handle,const PanelPresentationV1* value) noexcept {
+    if(fixture::presentationFailure)return ResultV1::InvalidArgument;
+    const auto result=rpsui::FrameworkRuntime::get().submitPanelPresentation(owner,handle,*value);
+    if(result!=ResultV1::Ok)return result;
     auto& p=fixture::panels.at(handle);p.open=value->open!=0;p.pose=value->pose;return ResultV1::Ok;
 }
 ResultV1 RPSUI_CALL get(std::uint64_t,std::uint64_t handle,PanelStateV1* result) noexcept {
     const auto& p=fixture::panels.at(handle);result->open=p.open;result->pointerValid=p.open && fixture::focus==handle;
     result->pose=p.pose;return ResultV1::Ok;
 }
-ResultV1 RPSUI_CALL retire(std::uint64_t,std::uint64_t handle) noexcept {
+ResultV1 RPSUI_CALL retire(std::uint64_t owner,std::uint64_t handle) noexcept {
     if(fixture::retireBusy)return ResultV1::CallbackBusy;
-    fixture::panels.erase(handle);return ResultV1::Ok;
+    const auto result=rpsui::FrameworkRuntime::get().unregisterPanelSafely(owner,handle);
+    if(result==ResultV1::Ok || result==ResultV1::PanelNotRegistered)fixture::panels.erase(handle);
+    return result;
 }
 }
 int main() try {
@@ -121,14 +161,25 @@ int main() try {
     ApiV1 api;api.isFrameworkReady=&ready;api.submitPanelPresentation=&present;api.getPanelState=&get;
     FocusedPanelApiV1 focusedApi;focusedApi.registerPanel=&registerPanel;
     CooperationApiV1 cooperation;cooperation.unregisterPanelSafely=&retire;
-    s.api=&api;s.focusedApi=&focusedApi;s.cooperation=&cooperation;s.owner=1;s.loaded=true;
+    ConsumerRegistrationV1 consumer;strcpy_s(consumer.consumerId,"DGDialogue-test");strcpy_s(consumer.displayName,"Dialogue contract test");
+    ConsumerHandleV1 owner;
+    require(rpsui::FrameworkRuntime::get().registerConsumer(consumer,owner)==ResultV1::Ok,"real framework consumer rejected");
+    s.api=&api;s.focusedApi=&focusedApi;s.cooperation=&cooperation;s.owner=owner.ownerToken;s.loaded=true;
+    PanelRegistrationV1 rejected;strcpy_s(rejected.panelId,"old-400px");strcpy_s(rejected.displayName,"Rejected old texture");
+    rejected.pixelWidth=1120;rejected.pixelHeight=400;rejected.flags=static_cast<unsigned>(PanelFlagV1::FixedSize);
+    rejected.renderCallback=&DialoguePanel::render;std::uint64_t rejectedHandle{};
+    require(rpsui::FrameworkRuntime::get().registerFocusedPanel(s.owner,rejected,rejectedHandle)==ResultV1::InvalidArgument,
+        "reported 400px rejection was not reproduced against the real RPS registry");
     fixture::scenes[201]={.observation={{101,201,301,3},Stage::Waiting,{0,140,0},{0,0,0}}};
     fixture::scenes[202]={.observation={{102,202,302,7},Stage::Waiting,{100,140,0},{0,0,0}},.parked=true};
-    fixture::current=201;
+    fixture::current=0;fixture::pendingScene=201;
+    require(!dg::ownsNativeDialogueUpdate(true,fixture::current,fixture::presentedScene),
+        "native startup suppressed before the player attached to the NPC scene");
     InputFrameV1 frame;frame.ready=true;
     const auto step=[&] {++frame.sequence;dg::tick(frame);};
     step();
     auto* a=dg::sceneEntry(201);
+    require(!fixture::serviceBeforePose,"native ownership transferred before panel presentation succeeded");
     require(a && fixture::current==0 && fixture::scenes[201].parked,"initial unfocused dialogue was not suspended");
     auto* b=dg::adopt(fixture::scenes[202].observation);require(b,"second dialogue adoption failed");
     b->conversation.stage=Stage::Suspended;
@@ -188,6 +239,47 @@ int main() try {
     fixture::current=205;step();
     require(s.controls.active()!=d->conversation.id && fixture::scenes[204].parked,
         "externally started scene left coordinator owning the previous dialogue");
+    dg::beginLoad();fixture::current=0;fixture::pendingScene=0;step();dg::finishLoad(true);
+    fixture::scenes[206]={.observation={{106,206,306,1},Stage::Waiting,{0,140,0},{0,0,0}}};
+    fixture::pendingScene=206;fixture::presentationFailure=true;step();
+    require(!fixture::presentedScene && !fixture::current && fixture::exits.back()==206,
+        "failed presentation retained native ownership/controls without a panel");
+    fixture::presentationFailure=false;step();
+    fixture::scenes[207]={.observation={{107,207,307,1},Stage::Waiting,{0,140,0},{0,0,0}}};
+    fixture::candidate=107;step();fixture::candidate=0;
+    require(dg::sceneEntry(207) && fixture::current==207 && fixture::presentedScene==207,
+        "accepted proximity request with no player scene did not attach and present in the same frame");
+    require(dg::ownsNativeDialogueUpdate(true,fixture::current,fixture::presentedScene),
+        "presented native scene did not acquire update ownership");
+    require(!dg::ownsNativeDialogueUpdate(false,207,207) && !dg::ownsNativeDialogueUpdate(true,208,207),
+        "provider loss or external scene transition retained stale native suppression");
+    dg::beginLoad();fixture::current=0;step();dg::finishLoad(true);
+    fixture::deferEntry=true;fixture::candidate=107;step();
+    const auto attempts=fixture::beginCount;
+    require(fixture::pendingScene==207 && fixture::panels.empty() && !fixture::presentedScene,
+        "pending native greeting acquired controls before a scene/panel existed");
+    fixture::candidate=108;
+    for(unsigned i=0;i<20;++i)step();
+    require(fixture::beginCount==attempts && fixture::pendingScene==207,
+        "another proximity request replaced the pending greeting");
+    fixture::providerReady=false;frame.ready=false;step();
+    require(!fixture::pendingScene && !fixture::presentedScene,"provider loss stranded startup while input was unavailable");
+    fixture::providerReady=true;frame.ready=true;fixture::deferEntry=false;step();
+    require(!fixture::pendingScene && !fixture::current && fixture::panels.empty(),
+        "NPC with no eligible greeting created an empty dialogue");
+    fixture::candidate=0;
+    fixture::scenes[209]={.observation={{109,209,309,1},Stage::Waiting,{0,140,0},{0,0,0}}};
+    fixture::busyEntry=true;fixture::candidate=109;step();
+    const auto busyAttempts=fixture::beginCount;
+    fixture::busyEntry=false;step();
+    require(fixture::beginCount==busyAttempts && !fixture::current,"busy NPC was retried every frame");
+    frame.sequence+=90;step();fixture::candidate=0;
+    require(dg::sceneEntry(209),"temporarily busy NPC was blacklisted until radius exit");
+    require(ownsDialogueEntry(101,201,0,0) && ownsDialogueEntry(101,201,101,201) &&
+        !ownsDialogueEntry(101,201,102,0) && !ownsDialogueEntry(101,201,101,202) && !ownsDialogueEntry(0,0,0,0),
+        "startup lease captured an unrelated native context");
+    require(!entryExpired(9999,false) && entryExpired(10000,false) && !entryExpired(60000,true),
+        "startup watchdog abandoned live speech or retained an empty attempt indefinitely");
     std::cout<<"Native handoff coordination, 10m exits, deferred stops, and safe panel retirement passed\n";
     return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

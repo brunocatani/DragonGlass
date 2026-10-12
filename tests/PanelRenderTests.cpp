@@ -37,7 +37,8 @@ int main() try {
         require(!panel.failed(),"panel renderer failed");
     };
     const auto click=[&](float x,float y) {
-        frame.pointerValid=1;frame.pointerPixelX=x;frame.pointerPixelY=y;
+        frame.pointerValid=1;frame.pointerPixelX=x*dg::panelPixelWidth/dg::panelLayoutWidth;
+        frame.pointerPixelY=y*dg::panelPixelHeight/dg::panelLayoutHeight;
         frame.primaryDown=0;render();frame.primaryDown=1;render();frame.primaryDown=0;render();
     };
     render();render();click(300,55);
@@ -49,7 +50,9 @@ int main() try {
     auto suspended=std::make_shared<dg::DialogueSnapshot>(*snapshot);
     suspended->conversation.stage=dg::Stage::Suspended;panel.publish(suspended);click(300,55);
     require(!panel.takeSelection(),"suspended panel accepted selection");
-    panel.publish(snapshot);frame.pointerValid=1;frame.pointerPixelX=400;frame.pointerPixelY=350;
+    panel.publish(snapshot);frame.pointerValid=1;
+    frame.pointerPixelX=400.f*dg::panelPixelWidth/dg::panelLayoutWidth;
+    frame.pointerPixelY=350.f*dg::panelPixelHeight/dg::panelLayoutHeight;
     frame.scrollAxisY=-1;
     for(unsigned i=0;i<100;++i)render();
     frame.scrollAxisY=0;

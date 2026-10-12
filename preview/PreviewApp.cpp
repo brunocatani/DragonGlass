@@ -68,7 +68,7 @@ void App::draw(float width,float height){
     const auto available=ImGui::GetContentRegionAvail();
     const int count=display_==2?2:1;
     const float slotWidth=(available.x-(count-1)*24)/count;
-    const float panelWidth=std::min({slotWidth,float(panelPixelWidth),std::max(100.f,available.y*panelPixelWidth/panelPixelHeight)});
+    const float panelWidth=std::min({slotWidth,float(panelLayoutWidth),std::max(100.f,available.y*panelPixelWidth/panelPixelHeight)});
     const float panelHeight=panelWidth*panelPixelHeight/panelPixelWidth;
     const float top=origin.y+std::max(0.f,(available.y-panelHeight)*.4f);
     rects_={};

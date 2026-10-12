@@ -53,8 +53,16 @@ target_include_directories(DGConversationStateTests PRIVATE src)
 target_compile_features(DGConversationStateTests PRIVATE cxx_std_23)
 target_compile_options(DGConversationStateTests PRIVATE /W4 /utf-8)
 add_test(NAME DGDialogue.ConversationState COMMAND DGConversationStateTests)
-add_executable(DGRuntimeTests tests/RuntimeTests.cpp)
-target_include_directories(DGRuntimeTests PRIVATE src "${RPS_UI_INCLUDE_DIR}")
+# Validate the consumer's actual registration and pose against the owning
+# framework implementation. An always-successful provider fake hid the 400px
+# texture rejection; engine/input acquisition alone remains isolated below.
+get_filename_component(RPS_UI_SOURCE_DIR "${RPS_UI_INCLUDE_DIR}/../../src" ABSOLUTE)
+if(NOT EXISTS "${RPS_UI_SOURCE_DIR}/FrameworkRuntime.cpp" OR
+   NOT EXISTS "${F4VR_COMMON_FRAMEWORK_PATH}/src/vrcf/VRControllersManager.h")
+  message(FATAL_ERROR "Runtime integration tests require the RPS source checkout and F4VR_COMMON_FRAMEWORK_PATH")
+endif()
+add_executable(DGRuntimeTests tests/RuntimeTests.cpp "${RPS_UI_SOURCE_DIR}/FrameworkRuntime.cpp")
+target_include_directories(DGRuntimeTests PRIVATE src "${RPS_UI_INCLUDE_DIR}" "${RPS_UI_SOURCE_DIR}" "${F4VR_COMMON_FRAMEWORK_PATH}/src")
 target_compile_features(DGRuntimeTests PRIVATE cxx_std_23)
 target_compile_options(DGRuntimeTests PRIVATE /MP2 /utf-8 /W4 /wd4715)
 target_compile_definitions(DGRuntimeTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
