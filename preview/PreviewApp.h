@@ -1,0 +1,44 @@
+#pragma once
+#include "PreviewModel.h"
+#include "DialoguePanel.h"
+#include <d3d11.h>
+#include <wrl/client.h>
+#include <imgui.h>
+
+namespace dg::preview {
+enum Command : unsigned {ViewIris=101,ViewRowan,ViewBoth,ShowControls,RightHand,LeftHand,
+    FinishReply=201,Reset, IrisNear=301,IrisInside,IrisBoundary,IrisOutside,
+    RowanNear=311,RowanInside,RowanBoundary,RowanOutside};
+struct Rect {
+    ImVec2 min{},max{};
+    bool contains(ImVec2 p) const {return p.x>=min.x && p.y>=min.y && p.x<max.x && p.y<max.y;}
+};
+class App {
+public:
+    App(ID3D11Device* device,ID3D11DeviceContext* context);
+    void draw(float width,float height);
+    Model& model(){return model_;}
+    Rect panelRect(int i) const{return rects_.at(i);}
+    void display(int value){if(value>=0 && value<=2)display_=value;}
+    void toggleControls(){controls_=!controls_;}
+    void command(unsigned value);
+private:
+    struct Target {
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+        Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> resource;
+    };
+    Microsoft::WRL::ComPtr<ID3D11Device> device_;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
+    std::array<Target,2> targets_;
+    std::array<DialoguePanel,2> panels_;
+    std::array<std::shared_ptr<const DialogueSnapshot>,2> published_;
+    std::array<Rect,2> rects_;
+    Model model_;
+    bool left_{},down_{},controls_{};
+    int display_{0},pressPanel_{-1},lastHover_{-1};
+    float wheelDebt_{};
+    std::uint64_t sequence_{};
+};
+void check(HRESULT result,const char* operation);
+}

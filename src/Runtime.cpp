@@ -112,7 +112,7 @@ Entry* adopt(const native::Observation& observed) {
     rpsui::sdk::PanelRegistrationV1 registration;
     std::snprintf(registration.panelId,sizeof(registration.panelId),"DGDialogue_%llu",value->conversation.id);
     std::snprintf(registration.displayName,sizeof(registration.displayName),"Dialogue %08X",observed.identity.actorId);
-    registration.pixelWidth=1120;registration.pixelHeight=900;
+    registration.pixelWidth=panelPixelWidth;registration.pixelHeight=panelPixelHeight;
     registration.defaultPhysicalWidth=80;registration.minimumPhysicalWidth=80;registration.maximumPhysicalWidth=80;
     registration.flags=static_cast<unsigned>(rpsui::sdk::PanelFlagV1::Transparent)|
         static_cast<unsigned>(rpsui::sdk::PanelFlagV1::FixedSize);
@@ -141,7 +141,7 @@ bool pose(Entry& value,const native::Observation& observation) {
     p.up[0]=0;p.up[1]=0;p.up[2]=1;
     for (unsigned axis=0;axis<3;++axis) p.center[axis]=observation.npcPosition[axis]+p.right[axis]*70.f;
     p.center[2]+=110.f;
-    p.physicalWidth=80;p.physicalHeight=80.f*900.f/1120.f;
+    p.physicalWidth=80;p.physicalHeight=80.f*panelPixelHeight/panelPixelWidth;
     return state().api->submitPanelPresentation(state().owner,value.panel,&presentation)==rpsui::sdk::ResultV1::Ok;
 }
 bool reset() {

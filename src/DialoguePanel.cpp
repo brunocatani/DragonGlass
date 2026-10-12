@@ -1,19 +1,23 @@
-#include "PCH.h"
 #include "DialoguePanel.h"
+#include "DialogueStyle.h"
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cfloat>
-
-thread_local ImGuiContext* dgImGuiContext{};
+#include <algorithm>
+#include <stdexcept>
+#include <utility>
+#include <cstdio>
 
 namespace dg {
 struct DialoguePanel::Graphics {
     ImGuiContext* context{};
     Microsoft::WRL::ComPtr<ID3D11Device> device;
+    std::shared_ptr<const std::vector<char>> font;
     bool backend{};
     std::uint32_t scene{},action{};
+    SessionId session{};
     std::int32_t phase{-1};
     ~Graphics() {reset();}
     void reset() noexcept {
@@ -22,7 +26,7 @@ struct DialoguePanel::Graphics {
             if (backend) ImGui_ImplDX11_Shutdown();
             ImGui::DestroyContext(context);
         }
-        context=nullptr;backend=false;device.Reset();scene=0;action=0;phase=-1;
+        context=nullptr;backend=false;device.Reset();font.reset();scene=0;action=0;phase=-1;session=0;
     }
 };
 DialoguePanel::DialoguePanel():graphics_(std::make_unique<Graphics>()) {}
@@ -51,16 +55,13 @@ void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1* fram
             ImGui::SetCurrentContext(graphics.context);
             auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.LogFilename=nullptr;
             io.ConfigInputTrickleEventQueue=false;
-            ImFontConfig font;font.SizePixels=29;io.Fonts->AddFontDefault(&font);
+            graphics.font=ui::installFont(36);
+            ui::applyStyle();
             auto& style=ImGui::GetStyle();
-            style.WindowPadding={30,26};style.ItemSpacing={0,12};style.FramePadding={18,14};
-            style.WindowRounding=12;style.FrameRounding=7;style.ScrollbarSize=9;style.ScrollbarRounding=5;
-            style.Colors[ImGuiCol_WindowBg]={0.045f,0.065f,0.063f,0.97f};
-            style.Colors[ImGuiCol_Border]={0.37f,0.49f,0.40f,0.65f};
-            style.Colors[ImGuiCol_Text]={0.94f,0.91f,0.80f,1};
-            style.Colors[ImGuiCol_TextDisabled]={0.52f,0.58f,0.52f,1};
-            style.Colors[ImGuiCol_ScrollbarBg]={0.08f,0.12f,0.10f,1};
-            style.Colors[ImGuiCol_ScrollbarGrab]={0.54f,0.65f,0.47f,1};
+            style.WindowPadding={0,0};style.ItemSpacing={0,4};style.WindowBorderSize=0;
+            style.ScrollbarSize=4;style.ScrollbarRounding=0;
+            style.Colors[ImGuiCol_ScrollbarBg]={0,0,0,.35f};
+            style.Colors[ImGuiCol_ScrollbarGrab]={.72f,.72f,.72f,.7f};
             if (!ImGui_ImplDX11_Init(device,context)) throw std::runtime_error("dialogue DX11 initialization failed");
             graphics.backend=true;
         }
@@ -77,51 +78,35 @@ void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1* fram
         auto* target=static_cast<ID3D11RenderTargetView*>(frame->renderTargetView);
         context->OMSetRenderTargets(1,&target,nullptr);
         ImGui_ImplDX11_NewFrame();ImGui::NewFrame();
-        ImGui::SetNextWindowPos({1,1});ImGui::SetNextWindowSize({io.DisplaySize.x-2,io.DisplaySize.y-2});
+        ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize(io.DisplaySize);
         ImGui::Begin("Dialogue",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|
-            ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoNav|ImGuiWindowFlags_NoScrollWithMouse);
+            ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoNav|ImGuiWindowFlags_NoScrollWithMouse|ImGuiWindowFlags_NoBackground);
         const auto& conversation=value->conversation;
         const bool waiting=conversation.stage==Stage::Waiting;
-        const bool suspended=conversation.stage==Stage::Suspended;
-        const ImVec4 accent{0.75f,0.86f,0.55f,1};
-        ImGui::PushStyleColor(ImGuiCol_Text,accent);
-        ImGui::TextUnformatted("DIALOGUE");
-        ImGui::PopStyleColor();
-        ImGui::SetWindowFontScale(1.6f);ImGui::TextWrapped("%s",value->name.c_str());ImGui::SetWindowFontScale(1);
-        ImGui::TextDisabled("%s",suspended?"Point here to resume":waiting?"Choose your response":"Listening");
-        ImGui::Spacing();ImGui::Separator();ImGui::Spacing();
-        if (!value->spokenText.empty()) {
-            const auto size=ImGui::CalcTextSize(value->spokenText.c_str(),nullptr,false,ImGui::GetContentRegionAvail().x-12);
-            ImGui::BeginChild("Spoken line",{0,std::min(size.y+12,180.f)},false,ImGuiWindowFlags_NoNav);
-            ImGui::TextWrapped("%s",value->spokenText.c_str());ImGui::EndChild();ImGui::Spacing();
+        if (!value->name.empty()) {
+            ImGui::SetCursorPosX(8);
+            ImGui::PushFont(nullptr,28);ImGui::TextWrapped("%s",value->name.c_str());ImGui::PopFont();
         }
-        const float footer=42;
-        ImGui::BeginChild("Responses",{0,ImGui::GetContentRegionAvail().y-footer},false,ImGuiWindowFlags_NoNav);
-        if (graphics.scene!=conversation.sceneId || graphics.action!=conversation.actionId || graphics.phase!=conversation.phase) {
-            ImGui::SetScrollY(0);graphics.scene=conversation.sceneId;graphics.action=conversation.actionId;graphics.phase=conversation.phase;
+        ImGui::BeginChild("Responses",{0,0},false,ImGuiWindowFlags_NoNav|ImGuiWindowFlags_NoBackground);
+        if (graphics.session!=conversation.id || graphics.scene!=conversation.sceneId || graphics.action!=conversation.actionId || graphics.phase!=conversation.phase) {
+            ImGui::SetScrollY(0);graphics.session=conversation.id;graphics.scene=conversation.sceneId;graphics.action=conversation.actionId;graphics.phase=conversation.phase;
         }
         for (std::size_t i=0;i<value->choices.size();++i) {
             const auto& option=value->choices[i];
             ImGui::PushID(static_cast<int>(i));
             const float width=ImGui::GetContentRegionAvail().x;
-            const float wrap=std::max(80.f,width-72.f);
+            const float wrap=std::max(80.f,width-16.f);
             const ImVec2 size=ImGui::CalcTextSize(option.text.c_str(),nullptr,false,wrap);
-            const float badge=option.challenge?30.f:0.f;
-            const float height=std::max(64.f,size.y+30.f+badge);
+            const float height=std::max(46.f,size.y+12.f);
             const ImVec2 position=ImGui::GetCursorScreenPos();
             ImGui::BeginDisabled(!waiting || !option.enabled);
             const bool clicked=ImGui::InvisibleButton("Response",{width,height});
             const bool hovered=inside && ImGui::IsItemHovered();
             auto* draw=ImGui::GetWindowDrawList();
-            draw->AddRectFilled(position,{position.x+width,position.y+height},
-                hovered?IM_COL32(49,65,48,255):IM_COL32(24,35,31,255),7);
-            if (hovered) draw->AddRectFilled(position,{position.x+4,position.y+height},IM_COL32(190,219,139,255),2);
-            char number[16];std::snprintf(number,sizeof(number),"%zu",i+1);
-            draw->AddText({position.x+15,position.y+15},IM_COL32(142,166,122,255),number);
-            const ImU32 color=option.enabled?option.said?IM_COL32(170,177,158,255):IM_COL32(239,232,207,255):IM_COL32(119,130,118,255);
-            draw->AddText(ImGui::GetFont(),ImGui::GetFontSize(),{position.x+49,position.y+15},color,
+            draw->AddRectFilled(position,{position.x+width,position.y+height},hovered?IM_COL32(190,190,190,245):IM_COL32(0,0,0,150));
+            const ImU32 textColor=hovered?IM_COL32(42,42,42,255):ui::color(option.enabled?ui::green():ui::muted());
+            draw->AddText(ImGui::GetFont(),ImGui::GetFontSize(),{position.x+8,position.y+6},textColor,
                 option.text.c_str(),nullptr,wrap);
-            if (option.challenge) draw->AddText({position.x+49,position.y+height-29},IM_COL32(224,184,103,255),"Speech check");
             ImGui::EndDisabled();
             if (clicked && waiting && inside) {
                 std::unique_lock lock(self.commandMutex_,std::try_to_lock);
@@ -129,8 +114,7 @@ void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1* fram
             }
             ImGui::PopID();
         }
-        ImGui::EndChild();ImGui::Spacing();
-        ImGui::TextDisabled("%s",suspended?"Conversation preserved":"Point away to pause  /  Move beyond 10 m to leave");
+        ImGui::EndChild();
         ImGui::End();ImGui::Render();ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
     } catch (...) {self.failed_.store(true);}
 }

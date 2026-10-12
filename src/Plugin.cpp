@@ -1,6 +1,7 @@
 #include "PCH.h"
 #include "Runtime.h"
 #include "NativeDialogue.h"
+#include "DialogueStyle.h"
 #include <ShlObj.h>
 #include <spdlog/async.h>
 #include <spdlog/sinks/rotating_file_sink.h>
@@ -41,6 +42,7 @@ void onMessage(F4SE::MessagingInterface::Message* message) noexcept {
         case F4SE::MessagingInterface::kPreSaveGame: dg::beforeSave();break;
         case F4SE::MessagingInterface::kPostSaveGame: dg::afterSave();break;
         case F4SE::MessagingInterface::kGameDataReady:
+            dg::ui::prepareFonts();
             if (dg::startRuntime()) spdlog::info("Dialogue UI registered; waiting for the loaded gameplay session");
             else spdlog::error("Dialogue requires RPS UI Framework with FocusedPanel API 1.0");
             break;

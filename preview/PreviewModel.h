@@ -1,0 +1,36 @@
+#pragma once
+#include "DialogueModel.h"
+#include <memory>
+
+namespace dg::preview {
+struct Session {
+    std::shared_ptr<const DialogueSnapshot> snapshot;
+    float distance{2.f};
+    bool open{true},leaving{};
+};
+// Fictional scene data. Ownership/selection uses the production reducer;
+// only native scene execution is simulated. No game, INI or save-file access.
+class Model {
+public:
+    Model();
+    void reset();
+    void focus(int index);
+    bool select(int index,Selection selection);
+    void finishReply();
+    void distance(int index,float meters);
+    const Session& session(int index) const {return sessions_.at(index);}
+    int focused() const;
+    int speaking() const;
+    unsigned selections() const {return selections_;}
+private:
+    void update();
+    void stage(int index,Stage value);
+    void close(int index);
+    void open(int index);
+    int index(SessionId id) const;
+    ConversationState controls_;
+    std::array<Session,2> sessions_;
+    SessionId nextId_{1};
+    unsigned selections_{};
+};
+}

@@ -7,6 +7,7 @@
 #include <optional>
 
 namespace dg {
+inline constexpr unsigned panelPixelWidth=1120, panelPixelHeight=400;
 // One context per registered panel. The game thread owns registration and
 // immutable snapshots; only the render callback touches the graphics state.
 // Destroy only after the framework's safe retirement returns Ok.
