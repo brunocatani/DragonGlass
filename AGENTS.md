@@ -1,0 +1,52 @@
+# AGENTS.md — DG_dialogue
+
+DG_dialogue is a new Fallout 4 VR dialogue interface built on RPS UI Framework.
+
+- [PROJECT_PLAN.md](PROJECT_PLAN.md) is the authority for product requirements; read it before research or implementation. Link to findings rather than keeping competing copies of the requirements.
+- Research lives in the UI workspace's `Docs/DG_dialogue/docs/`, starting with `2026-10-11-engine-and-ui-investigation.md`. It establishes shared native dialogue state, not a production-safe concurrent scene implementation.
+- Research and implementation are authorized, including the RPS UI Framework changes this project needs. A behaviour or compatibility tradeoff still needs the user's decision.
+
+## Product requirements
+
+- Place each conversation panel beside its NPC and anchor it to that NPC.
+- Multiple independent NPC conversations stay open and resumable, with one native player exchange progressing at a time. The controller cursor selects the active conversation; switching focus preserves the others' progress. Cached panels that lose or restart their native conversation do not qualify.
+- Proximity to an eligible NPC activates dialogue. Moving beyond `Dialogue/LeaveDistanceMeters` from the session's NPC ends the dialogue and retires its panel; cursor loss inside that radius only suspends.
+- Player movement, turning and weapon state are preserved during dialogue: no dialogue-induced freezing, forced holstering, slowing or turning toward the NPC.
+- Dialogue navigation input is captured only while the RPS UI interaction cursor is on that specific panel. Panel visibility or an active conversation alone never captures locomotion or turning.
+- Game dialogue content, conditions, branch results, quest and scene progression and their consequences go through verified engine paths.
+- Never silently reduce concurrency, text completeness, interaction quality or player freedom to accommodate a technical limitation; report the limitation and the decision needed.
+- Visual style: flat translucent black response rows with plain text and a light-gray selection bar with dark text; green text is acceptable. No response numbers, badges, headings, status or footer text, card borders or decoration. At most the NPC name at the top left, plus a minimal Skip button at the upper right while an NPC line plays. Preview controls live in the desktop window's View and Test menus, outside the dialogue.
+
+## References and ownership
+
+| Location | Role |
+| --- | --- |
+| XDI source (local path in the UI workspace instructions) | XDI: reference for text completeness, option presentation and navigation, and interception mechanisms. Read-only; not the renderer and not to be ported wholesale. |
+| `../RPS_UI_Framework` | Shared UI, anchoring, input, focus and lifecycle contracts to reuse. |
+| `../ROCK_Whell_Menu` | RobCo PALM: reference for established framework interaction. Read-only. |
+
+Shared services stay in RPS UI Framework; dialogue content, engine integration, NPC session state and mod-specific behaviour belong here. Identify the exact gap before extending a shared API. XDI hook locations, engine layouts and concurrent engine sessions are unverified until checked against local source and FO4VR binary evidence. XDI's keyword-driven extended-choice and Papyrus framework is not implemented; never claim compatibility with its authored plugins.
+
+## Runtime identity
+
+- CMake project, target and F4SE registration: `DGDialogue`. DLL `DG_dialogue.dll`, deployed to `F4SE/Plugins/` under the mod folder set by `COPY_PLUGIN_BASE_PATH` in `CMakeUserPresets.json`.
+- Log: `Documents\My Games\Fallout4VR\F4SE\DG_dialogue.log`.
+- Config: `Documents\My Games\Fallout4VR\Mods_Config\DG_dialogue\DG_dialogue.ini`, read at startup (restart after edits) and never rewritten with defaults. The Panel section sets side, forward and height offsets and width in meters (defaults 1.0 / 0.0 / 1.57 / 1.14) plus yaw offset and pitch in degrees (defaults 0 and 10). Initial facing points the offset panel centre toward the player, then freezes per conversation; NPC translation moves the panel, player movement does not rotate it. `Dialogue/LeaveDistanceMeters` defaults to 3.0 and accepts 0.5–50. Activation is at most 3 m and capped by a smaller leave radius; exactly the configured distance counts as inside; game positions use 70 units per meter. The same radius governs active and suspended exits, pending greetings and discovery rearming.
+- Dependencies: CommonLibF4VR, the installed VR Address Library, ImGui/DX11 and RPS UI Framework's `FocusedPanelApiV1` 1.0 plus its input and cooperation services. Machine paths belong in the ignored `CMakeUserPresets.json`.
+- The shared panel texture is 1344 × 480 (RPS's minimum height is 480 px). Rendering and pointer conversion keep the 1120 × 400 logical layout, its physical aspect and text size. The panel is transparent outside response rows and the name; long choices wrap and scroll.
+- The consumer implements native four-slot choices with full response wording and scrolling.
+- F4SE and framework callbacks are process-lifetime registrations; the provider is never dynamically unloaded. Renderer loss and loading use the established callback and safe-retirement paths. Native pointers never outlive a callback.
+
+## Preview
+
+`DGDialoguePreview.exe` in the repository root is produced by the normal Release build. It links the same engine-independent DGPanel library as the game DLL, loads Segoe UI before rendering, and needs neither the game nor MO2. `View` selects one or two panels and optional test controls; `Test` completes simulated replies, resets and changes NPC distance. It never reads or writes the production INI, and simulated NPC execution is not game behaviour.
+
+## Build and tests
+
+```powershell
+cmake --preset custom-fast
+cmake --build build-fast --config Release
+ctest --test-dir build-fast -C Release --output-on-failure
+```
+
+The preset and task tools use `local/temp`. The runtime test compiles RPS's `FrameworkRuntime.cpp` directly (real panel registration, pose validation and safe retirement) with engine and input acquisition isolated; its read-only header dependency is set by `F4VR_COMMON_FRAMEWORK_PATH` in the local preset. Never replace it with an always-successful registration fake.
