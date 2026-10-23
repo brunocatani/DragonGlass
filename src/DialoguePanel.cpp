@@ -51,7 +51,8 @@ void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1* fram
     struct ClearCurrentContext {~ClearCurrentContext(){ImGui::SetCurrentContext(nullptr);}} clearContext;
     try {
         const auto value=self.snapshot_.load(std::memory_order_acquire);
-        if (!value || !frame->d3dDevice || !frame->d3dContext || !frame->renderTargetView) return;
+        const float opacity=std::clamp(self.opacity_.load(std::memory_order_acquire),0.f,1.f);
+        if (!value || opacity<=0.f || !frame->d3dDevice || !frame->d3dContext || !frame->renderTargetView) return;
         auto& graphics=*self.graphics_;
         auto* device=static_cast<ID3D11Device*>(frame->d3dDevice);
         auto* context=static_cast<ID3D11DeviceContext*>(frame->d3dContext);
@@ -77,6 +78,12 @@ void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1* fram
         io.DisplaySize={static_cast<float>(panelLayoutWidth),static_cast<float>(panelLayoutHeight)};
         io.DisplayFramebufferScale={frame->pixelWidth/io.DisplaySize.x,frame->pixelHeight/io.DisplaySize.y};
         io.DeltaTime=std::clamp(frame->deltaSeconds,1.f/240.f,0.1f);
+        ImGui::GetStyle().Alpha=opacity;
+        const auto fade=[opacity](ImU32 color) {
+            const auto alpha=static_cast<ImU32>(((color>>IM_COL32_A_SHIFT)&0xff)*opacity+.5f);
+            return (color&~IM_COL32_A_MASK)|(alpha<<IM_COL32_A_SHIFT);
+        };
+        const bool opaque=opacity>=1.f;
         const bool inside=frame->pointerValid && frame->pointerPixelX>=0 && frame->pointerPixelY>=0 &&
             frame->pointerPixelX<frame->pixelWidth && frame->pointerPixelY<frame->pixelHeight;
         io.MouseDrawCursor=inside;
@@ -93,7 +100,7 @@ void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1* fram
         ImGui::Begin("Dialogue",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|
             ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoNav|ImGuiWindowFlags_NoScrollWithMouse|ImGuiWindowFlags_NoBackground);
         const auto& conversation=value->conversation;
-        const bool waiting=conversation.stage==Stage::Waiting;
+        const bool waiting=conversation.stage==Stage::Waiting && opaque;
         const bool showSkip=conversation.stage==Stage::Speaking && value->speechKey;
         if (!value->name.empty()) {
             ImGui::SetCursorPosX(8);
@@ -109,9 +116,9 @@ void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1* fram
             const bool clicked=ImGui::InvisibleButton("Skip",{114.f,34.f});
             const bool hovered=inside && ImGui::IsItemHovered();
             auto* draw=ImGui::GetWindowDrawList();
-            draw->AddRectFilled(p,{p.x+114.f,p.y+34.f},hovered?IM_COL32(190,190,190,245):IM_COL32(0,0,0,150));
-            draw->AddText(ImGui::GetFont(),28.f,{p.x+28.f,p.y+1.f},hovered?IM_COL32(42,42,42,255):ui::color(ui::green()),"Skip");
-            if (clicked && inside) {
+            draw->AddRectFilled(p,{p.x+114.f,p.y+34.f},fade(hovered?IM_COL32(190,190,190,245):IM_COL32(0,0,0,150)));
+            draw->AddText(ImGui::GetFont(),28.f,{p.x+28.f,p.y+1.f},fade(hovered?IM_COL32(42,42,42,255):ui::color(ui::green())),"Skip");
+            if (clicked && inside && opaque) {
                 std::unique_lock lock(self.commandMutex_,std::try_to_lock);
                 if (lock.owns_lock() && !self.skip_) self.skip_=SkipRequest{conversation.id,conversation.revision,value->speechKey};
             }
@@ -136,8 +143,8 @@ void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1* fram
             const bool clicked=ImGui::InvisibleButton("Response",{width,height});
             const bool hovered=inside && ImGui::IsItemHovered();
             auto* draw=ImGui::GetWindowDrawList();
-            draw->AddRectFilled(position,{position.x+width,position.y+height},hovered?IM_COL32(190,190,190,245):IM_COL32(0,0,0,150));
-            const ImU32 textColor=hovered?IM_COL32(42,42,42,255):ui::color(option.enabled?ui::green():ui::muted());
+            draw->AddRectFilled(position,{position.x+width,position.y+height},fade(hovered?IM_COL32(190,190,190,245):IM_COL32(0,0,0,150)));
+            const ImU32 textColor=fade(hovered?IM_COL32(42,42,42,255):ui::color(option.enabled?ui::green():ui::muted()));
             draw->AddText(ImGui::GetFont(),ImGui::GetFontSize(),{position.x+8,position.y+6},textColor,
                 option.text.c_str(),nullptr,wrap);
             ImGui::EndDisabled();

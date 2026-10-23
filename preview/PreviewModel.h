@@ -9,12 +9,15 @@ struct Session {
     bool open{true},leaving{};
 };
 // Fictional scene data. Ownership/selection uses the production reducer;
-// only native scene execution is simulated. No game, INI or save-file access.
+// only native scene execution and gaze are simulated. One conversation exists
+// at a time, with the NPC the player looks at. No game, INI or save-file access.
 class Model {
 public:
     Model();
     void reset();
     void focus(int index);
+    void look(int index);
+    int looked() const {return looked_;}
     bool select(int index,Selection selection);
     bool skip(int index,SkipRequest request);
     void finishReply();
@@ -32,6 +35,7 @@ private:
     ConversationState controls_;
     std::array<Session,2> sessions_;
     SessionId nextId_{1};
+    int looked_{0};
     unsigned selections_{};
 };
 }

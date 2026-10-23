@@ -564,29 +564,96 @@ std::optional<Observation> observeCurrent() {
     if (!actor || !formType(actor.get(),0x41)) return std::nullopt;
     return observe({formId(actor.get()),formId(pc->GetCurrentScene())});
 }
-std::optional<std::uint32_t> nearbyCandidate(std::size_t& cursor,float leaveDistanceMeters) {
-    if (!initialized || entryPending()) return std::nullopt;
+std::optional<HeadPose> headPose() {
+    // PlayerCharacter's VR node block: primary wand +6F0 (verified by RPS UI)
+    // and HMD +7E0 (FRIK/ROCK PlayerNodes). Forward is the node's local +Y in
+    // world space, the same basis RPS uses for wand aim.
+    auto* pc=player();
+    void* node{};RE::NiTransform transform{};
+    if (!pc || !read(pc,0x7e0,node) || !plausible(reinterpret_cast<std::uintptr_t>(node)) ||
+        reinterpret_cast<std::uintptr_t>(node)%alignof(void*) ||
+        !read(node,offsetof(RE::NiAVObject,world),transform)) return std::nullopt;
+    if (!std::isfinite(transform.scale) || transform.scale<=0 || transform.scale>100) return std::nullopt;
+    HeadPose head;
+    for (unsigned axis=0;axis<3;++axis) {
+        head.position[axis]=transform.translate[axis];
+        head.forward[axis]=transform.rotate[1][axis];
+        if (!std::isfinite(head.position[axis]) || std::fabs(head.position[axis])>1.e8f || !std::isfinite(head.forward[axis]))
+            return std::nullopt;
+    }
+    const float length=std::hypot(head.forward[0],head.forward[1],head.forward[2]);
+    if (length<.01f || length>100) return std::nullopt;
+    for (float& component:head.forward) component/=length;
+    return head;
+}
+std::uint32_t gazeCandidate(GazeSweep& sweep,const HeadPose& head,float gazeAngleDegrees,float leaveDistanceMeters) {
+    if (!initialized) return 0;
     (void)detachReassertedPause();
     auto* pc=player();
-    if (!pc || pc->GetCurrentScene() || inCombat(pc)) return std::nullopt;
+    if (!pc || inCombat(pc)) {sweep.reset();return 0;}
     void* list{}; std::uintptr_t handles{}; std::uint32_t count{};
-    if (!read(image+0x5930968,list) || !read(list,0x40,handles) || !read(list,0x50,count) || count>8192)
-        return std::nullopt;
-    if (!count) {cursor=0;return std::nullopt;}
+    if (!read(image+0x5930968,list) || !read(list,0x40,handles) || !read(list,0x50,count) || count>8192) {
+        sweep.reset();return 0;
+    }
+    if (!count) {sweep.finishPass();return sweep.winner();}
+    const float reach=activationDistanceMeters(leaveDistanceMeters)*70.f;
     // A fixed amount of discovery per callback; never scan every loaded actor.
-    for (unsigned budget=0;budget<4 && budget<count;++budget) {
-        cursor%=count;
+    for (unsigned budget=0;budget<4;++budget) {
+        if (sweep.cursor>=count) {sweep.finishPass();break;}
         std::uint32_t handle{};
-        if (!read(handles+(cursor++)*sizeof(handle),handle)) return std::nullopt;
+        if (!read(handles+(sweep.cursor++)*sizeof(handle),handle)) {sweep.reset();return 0;}
         auto actor=resolve(handle);
         if (!actor || actor.get()==pc || !formType(actor.get(),0x41) || actor->IsDead(false) || !actor->Get3D()) continue;
         if (inCombat(static_cast<RE::Actor*>(actor.get()))) continue;
-        const auto delta=actor->GetPosition()-pc->GetPosition();
         // World-space game units; the 70 units/metre conversion is shared with
         // the engine's physics-space convention, not the user's headset scale.
-        if (delta.Length()<=activationDistanceMeters(leaveDistanceMeters)*70.f) return formId(actor.get());
+        const auto delta=actor->GetPosition()-pc->GetPosition();
+        const float distance=delta.Length();
+        if (!(distance<=reach)) continue;
+        const auto feet=actor->GetPosition();
+        sweep.consider(formId(actor.get()),distance,angleToNpc(head,{feet.x,feet.y,feet.z},70.f),gazeAngleDegrees);
     }
-    return std::nullopt;
+    return sweep.winner();
+}
+namespace {
+struct Greeting {
+    void* info{};
+    Scene destination;
+};
+void* highProcess(RE::Actor* actor) noexcept {
+    void* process{};void* high{};
+    return read(actor,0x300,process) && read(process,0x10,high) && plausible(reinterpret_cast<std::uintptr_t>(high)) ? process : nullptr;
+}
+// Native greeting lookup applies the exclusive branch, INFO conditions and
+// quest priority. DCEBA0 uses this same requested-greeting mode.
+std::optional<Greeting> greeting(RE::Actor* actor,void* process,std::uint32_t actorId,bool log) {
+    if (!function<bool(*)(RE::Actor*)>(0xdd9540)(actor)) return std::nullopt;
+    Greeting value;
+    {
+        GreetingMode requested(process);
+        value.info=function<void*(*)(RE::Actor*)>(0x3d6ca0)(actor);
+    }
+    if (!formType(value.info,0x4f)) {
+        if (log) spdlog::info("Dialogue gaze start ineligible actor={:08X} stage=greeting",actorId);
+        return std::nullopt;
+    }
+    auto* linked=function<void*(*)(void*)>(0x60cf70)(value.info);
+    if (!readSceneDefinition(linked,value.destination) || !containsDialogue(value.destination) ||
+        (value.destination.flags&1) || hasParkedScene(value.destination.id)) {
+        if (log) spdlog::info("Dialogue gaze start ineligible actor={:08X} info={:08X} linkedScene={:08X} stage=player-dialogue",
+            actorId,formId(value.info),formId(linked));
+        return std::nullopt;
+    }
+    return value;
+}
+}
+bool canGreet(std::uint32_t actorId) {
+    if (!initialized || entryPending()) return false;
+    auto* pc=player(); auto* actor=static_cast<RE::Actor*>(RE::TESForm::GetFormByID(actorId));
+    if (!pc || !formType(actor,0x41) || actor->IsDead(false) || !actor->Get3D() || actor->GetCurrentScene() ||
+        inCombat(actor) || inCombat(pc) || talking(actor)) return false;
+    auto* process=highProcess(actor);
+    return process && greeting(actor,process,actorId,false).has_value();
 }
 BeginResult begin(std::uint32_t actorId) {
     if (!initialized || entryPending() || !presentationReady.load(std::memory_order_acquire)) return BeginResult::Busy;
@@ -596,27 +663,13 @@ BeginResult begin(std::uint32_t actorId) {
         inCombat(actor) || inCombat(pc) || talking(pc) || talking(actor)) return BeginResult::Busy;
     auto* menu=manager();std::uint8_t active{};
     if (!menu || !read(menu,0x4c,active) || active) return BeginResult::Busy;
-    void* process{};void* high{};
-    if (!read(actor,0x300,process) || !read(process,0x10,high) || !plausible(reinterpret_cast<std::uintptr_t>(high))) {
-        spdlog::info("Dialogue proximity unavailable actor={:08X} stage=high-process",actorId);return BeginResult::Busy;
+    auto* process=highProcess(actor);
+    if (!process) {
+        spdlog::info("Dialogue gaze start unavailable actor={:08X} stage=high-process",actorId);return BeginResult::Busy;
     }
-    if (!function<bool(*)(RE::Actor*)>(0xdd9540)(actor)) return BeginResult::Ineligible;
-    void* info{};
-    {
-        // Native greeting lookup applies the exclusive branch, INFO conditions
-        // and quest priority. DCEBA0 uses this same requested-greeting mode.
-        GreetingMode requested(process);
-        info=function<void*(*)(RE::Actor*)>(0x3d6ca0)(actor);
-    }
-    Scene destination;
-    if (!formType(info,0x4f)) {
-        spdlog::info("Dialogue proximity ineligible actor={:08X} stage=greeting",actorId);return BeginResult::Ineligible;
-    }
-    auto* linked=function<void*(*)(void*)>(0x60cf70)(info);
-    if (!readSceneDefinition(linked,destination) || !containsDialogue(destination) || (destination.flags&1) || hasParkedScene(destination.id)) {
-        spdlog::info("Dialogue proximity ineligible actor={:08X} info={:08X} linkedScene={:08X} stage=player-dialogue",
-            actorId,formId(info),formId(linked));return BeginResult::Ineligible;
-    }
+    const auto found=greeting(actor,process,actorId,true);
+    if (!found) return BeginResult::Ineligible;
+    void* info=found->info;const auto& destination=found->destination;
     pendingGreetingInfo=formId(info);
     pendingEntry.store((static_cast<std::uint64_t>(actorId)<<32)|destination.id,std::memory_order_release);
     entryStartedMilliseconds=GetTickCount64();

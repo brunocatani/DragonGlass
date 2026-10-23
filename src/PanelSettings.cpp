@@ -14,9 +14,12 @@ PanelSettings loadPanelSettings(const std::filesystem::path& path) {
         std::ofstream out(path);
         out << "; DG Dialogue settings. Restart the game after editing.\n"
                "[Dialogue]\n"
-               "; Full leave beyond this NPC distance. Cursor loss inside only suspends.\n"
+               "; Full leave beyond this NPC distance. Looking or pointing away inside only pauses.\n"
                "; Range: 0.5 to 50 meters. Activation never exceeds this radius.\n"
-               "LeaveDistanceMeters=3.0\n\n"
+               "LeaveDistanceMeters=3.0\n"
+               "; One conversation at a time: the closest NPC within this many degrees\n"
+               "; of where you look. Range: 5 to 60 degrees.\n"
+               "GazeAngleDegrees=20.0\n\n"
                "; Set once per conversation; the panel follows NPC movement, not your view.\n"
                "; Offsets and width are in game-world meters. Angles are in degrees.\n"
                "[Panel]\n"
@@ -61,6 +64,7 @@ PanelSettings loadPanelSettings(const std::filesystem::path& path) {
     read(L"Panel",L"YawOffsetDegrees","Panel/YawOffsetDegrees",settings.yawOffsetDegrees,-180.f,180.f);
     read(L"Panel",L"PitchDegrees","Panel/PitchDegrees",settings.pitchDegrees,-80.f,80.f);
     read(L"Dialogue",L"LeaveDistanceMeters","Dialogue/LeaveDistanceMeters",settings.leaveDistanceMeters,.5f,50.f);
+    read(L"Dialogue",L"GazeAngleDegrees","Dialogue/GazeAngleDegrees",settings.gazeAngleDegrees,5.f,60.f);
     return settings;
 }
 }

@@ -25,6 +25,9 @@ public:
     std::optional<SkipRequest> takeSkip() noexcept;
     static void RPSUI_CALL render(const rpsui::sdk::PanelRenderFrameV1*,void*) noexcept;
     [[nodiscard]] bool failed() const noexcept {return failed_.load();}
+    // Game thread sets, render thread reads. Rows accept input only when opaque,
+    // so a panel fading in or out can never confirm a response.
+    void setOpacity(float value) noexcept {opacity_.store(value,std::memory_order_release);}
 private:
     struct Graphics;
     std::unique_ptr<Graphics> graphics_;
@@ -33,5 +36,6 @@ private:
     std::optional<Selection> selection_;
     std::optional<SkipRequest> skip_;
     std::atomic_bool failed_{};
+    std::atomic<float> opacity_{1.f};
 };
 }

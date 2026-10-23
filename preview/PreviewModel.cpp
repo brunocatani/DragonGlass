@@ -33,7 +33,11 @@ std::vector<Choice> choices(int actor,int phase) {
 }
 }
 Model::Model(){reset();}
-void Model::reset(){controls_.reset();selections_=0;for(int i=0;i<2;++i){sessions_[i].distance=2;open(i);}}
+void Model::reset(){
+    controls_.reset();selections_=0;
+    for(int i=0;i<2;++i){sessions_[i].distance=2;open(i);close(i);}
+    look(0);
+}
 void Model::open(int i){
     auto view=std::make_shared<DialogueSnapshot>();view->name=names[i];
     view->conversation={.id=nextId_++,.actorId=unsigned(i+1),.sceneId=unsigned(i+101),
@@ -51,6 +55,15 @@ void Model::stage(int i,Stage value){
 void Model::close(int i){stage(i,Stage::Ended);sessions_[i].open=false;sessions_[i].leaving=false;controls_.forget(sessions_[i].snapshot->conversation.id);}
 void Model::update(){
     if(speaking()<0)for(int i=0;i<2;++i)if(sessions_[i].leaving)close(i);
+    // Mirrors the coordinator: a looked-at NPC in range starts a conversation;
+    // it replaces the other one only when that is not pointed at or speaking.
+    const int other=1-looked_;
+    if(looked_>=0 && !sessions_[looked_].open &&
+        sessions_[looked_].distance<=activationDistanceMeters(defaultLeaveDistanceMeters)){
+        const auto& previous=sessions_[other];
+        if(previous.open && !previous.leaving && focused()!=other && speaking()!=other)close(other);
+        if(!sessions_[other].open)open(looked_);
+    }
     const int old=index(controls_.active()),desired=index(controls_.focused());
     const auto transfer=controls_.next(old>=0?&sessions_[old].snapshot->conversation:nullptr,
         desired>=0?&sessions_[desired].snapshot->conversation:nullptr);
@@ -59,6 +72,7 @@ void Model::update(){
     if(desired>=0)stage(desired,Stage::Waiting);
     (void)controls_.commit(*transfer);
 }
+void Model::look(int i){looked_=i>=0 && i<2?i:-1;update();}
 void Model::focus(int i){
     controls_.focus(i>=0 && i<2 && sessions_[i].open && !sessions_[i].leaving?sessions_[i].snapshot->conversation.id:0);
     update();
@@ -93,7 +107,7 @@ void Model::distance(int i,float meters){
     if(s.open && dialogueRange({0,0,0},{0,s.distance*70,0},70,defaultLeaveDistanceMeters)==RangeResult::Leave){
         if(speaking()>=0 && speaking()!=i)s.leaving=true;else close(i);
         if(focused()==i)controls_.focus(0);
-    }else if(!s.open && s.distance<=activationDistanceMeters(defaultLeaveDistanceMeters))open(i);
+    }
     update();
 }
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "DialogueModel.h"
+#include "Gaze.h"
 #include <optional>
 
 namespace dg::native {
@@ -39,9 +40,16 @@ void releasePresentation(std::uint32_t sceneId) noexcept;
 bool initialize() noexcept;
 std::optional<Observation> observeCurrent();
 std::optional<Observation> observe(const Identity& identity);
-std::optional<std::uint32_t> nearbyCandidate(std::size_t& cursor,float leaveDistanceMeters);
+// HMD world pose; nullopt when the node or its transform fails validation.
+std::optional<HeadPose> headPose();
+// Advances a bounded slice of the loaded-actor scan. Returns the closest NPC in
+// activation range and inside the gaze cone once a full pass completes.
+std::uint32_t gazeCandidate(GazeSweep& sweep,const HeadPose& head,float gazeAngleDegrees,float leaveDistanceMeters);
 enum class BeginResult { Ineligible, Busy, Started };
 BeginResult begin(std::uint32_t actorId);
+// Read-only greeting check used before ending one conversation for another.
+// Ignores the player's current conversation, which begin() itself requires to be gone.
+bool canGreet(std::uint32_t actorId);
 bool entryPending() noexcept;
 bool completeEntry(bool providerReady,float leaveDistanceMeters);
 bool serviceCurrent(const Identity& identity,bool allowInput);

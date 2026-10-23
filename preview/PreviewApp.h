@@ -8,7 +8,7 @@
 namespace dg::preview {
 enum Command : unsigned {ViewIris=101,ViewRowan,ViewBoth,ShowControls,RightHand,LeftHand,
     FinishReply=201,Reset, IrisNear=301,IrisInside,IrisBoundary,IrisOutside,
-    RowanNear=311,RowanInside,RowanBoundary,RowanOutside};
+    RowanNear=311,RowanInside,RowanBoundary,RowanOutside, LookIris=401,LookRowan,LookAway};
 struct Rect {
     ImVec2 min{},max{};
     bool contains(ImVec2 p) const {return p.x>=min.x && p.y>=min.y && p.x<max.x && p.y<max.y;}
@@ -19,6 +19,7 @@ public:
     void draw(float width,float height);
     Model& model(){return model_;}
     Rect panelRect(int i) const{return rects_.at(i);}
+    float opacity(int i) const{return opacity_.at(i);}
     void display(int value){if(value>=0 && value<=2)display_=value;}
     void toggleControls(){controls_=!controls_;}
     void command(unsigned value);
@@ -34,6 +35,7 @@ private:
     std::array<DialoguePanel,2> panels_;
     std::array<std::shared_ptr<const DialogueSnapshot>,2> published_;
     std::array<Rect,2> rects_;
+    std::array<float,2> opacity_{};
     Model model_;
     bool left_{},down_{},controls_{};
     int display_{0},pressPanel_{-1},lastHover_{-1};

@@ -43,10 +43,13 @@ struct Window {
         if(!handle)throw std::runtime_error("Preview window creation failed");
         using namespace dg::preview;
         const auto menu=CreateMenu(),view=CreatePopupMenu(),test=CreatePopupMenu();
-        AppendMenuW(view,MF_STRING,ViewIris,L"Iris only");AppendMenuW(view,MF_STRING,ViewRowan,L"Rowan only");AppendMenuW(view,MF_STRING,ViewBoth,L"Both conversations");
+        AppendMenuW(view,MF_STRING,ViewIris,L"Iris only");AppendMenuW(view,MF_STRING,ViewRowan,L"Rowan only");AppendMenuW(view,MF_STRING,ViewBoth,L"Both NPCs");
         AppendMenuW(view,MF_SEPARATOR,0,nullptr);AppendMenuW(view,MF_STRING,ShowControls,L"Show / hide preview controls");
         AppendMenuW(view,MF_STRING,RightHand,L"Right pointer hand");AppendMenuW(view,MF_STRING,LeftHand,L"Left pointer hand");
-        AppendMenuW(test,MF_STRING,FinishReply,L"Finish spoken reply");AppendMenuW(test,MF_STRING,Reset,L"Reset conversations");
+        const auto look=CreatePopupMenu();
+        AppendMenuW(look,MF_STRING,LookIris,L"Iris");AppendMenuW(look,MF_STRING,LookRowan,L"Rowan");AppendMenuW(look,MF_STRING,LookAway,L"Away from both");
+        AppendMenuW(test,MF_POPUP,reinterpret_cast<UINT_PTR>(look),L"Look at");
+        AppendMenuW(test,MF_STRING,FinishReply,L"Finish spoken reply");AppendMenuW(test,MF_STRING,Reset,L"Reset conversation");
         for(unsigned i=0;i<2;++i){
             const auto distance=CreatePopupMenu();const unsigned first=i?RowanNear:IrisNear;
             AppendMenuW(distance,MF_STRING,first,L"2 m - near");AppendMenuW(distance,MF_STRING,first+1,L"2.9 m - inside");
@@ -110,22 +113,40 @@ void verify(Window& window,Gui& gui,const std::filesystem::path& output){
     const auto point=[&](int i,float x=400,float y=55){const auto r=app.panelRect(i);mouse={r.min.x+x/dg::panelLayoutWidth*(r.max.x-r.min.x),r.min.y+y/dg::panelLayoutHeight*(r.max.y-r.min.y)};settle();};
     const auto click=[&]{down=true;frame();down=false;settle();};
     const auto capture=[&](const wchar_t* name){settle();ComPtr<ID3D11Texture2D> back;check(window.swap->GetBuffer(0,IID_PPV_ARGS(&back)),"Capture back buffer unavailable");dg::preview::savePng(window.device.Get(),window.context.Get(),back.Get(),output/name);};
-    settle();capture(L"01-single.png");app.command(dg::preview::ViewBoth);settle();capture(L"02-conversations.png");
-    point(0);click();require(app.model().speaking()==0 && app.model().selections()==1,"Preview click did not reach the production renderer");
-    point(1);require(app.model().focused()==1 && app.model().speaking()==0,"Preview interrupted an in-flight reply");capture(L"03-pending-handoff.png");
-    point(0,1055,17);click();require(app.model().speaking()<0,"Preview Skip button did not finish the current reply");
-    settle();require(app.model().session(0).snapshot->conversation.phase==1,"Preview lost progress");
-    point(0);require(app.model().session(0).snapshot->conversation.stage==dg::Stage::Waiting,"Preview did not resume original dialogue");capture(L"04-resumed.png");
-    app.model().distance(0,3);settle();require(app.model().session(0).open,"Preview left at exactly 3 meters");
-    app.model().distance(0,3.1f);settle();require(!app.model().session(0).open && app.model().session(1).open,"Preview radius exit affected the wrong dialogue");capture(L"05-radius-exit.png");
-    const auto oldId=app.model().session(0).snapshot->conversation.id;
-    app.model().distance(0,2);settle();require(app.model().session(0).snapshot->conversation.id!=oldId && app.model().session(0).snapshot->conversation.phase==0,"Preview reused an ended conversation");
-    // The reset button is a real preview control, reached through normal ImGui input.
-    mouse={100,720};settle();down=true;frame();point(1);down=false;settle();
-    require(app.model().selections()==1,"Dragging a held press into a panel selected a response");
-    point(1,400,300);wheel=-4;frame();for(int i=0;i<45;++i)frame();capture(L"06-scrolled.png");
-    mouse={100,900};settle();require(app.model().focused()==-1,"Outside-panel input remained captured");
-    std::ofstream(output/L"validation.txt")<<"PASS: native window + DX11 startup; shared panel renderer; selection; safe handoff; resumption; 3 m exit; reentry; held-click gating; scroll; outside-panel release.\n";
+    const auto fade=[&]{for(int i=0;i<30;++i)frame();};
+    const auto& model=app.model();
+    const auto away=[&]{mouse={5,995};settle();};
+    fade();capture(L"01-single.png");app.command(dg::preview::ViewBoth);fade();
+    require(model.session(0).open && !model.session(1).open && app.opacity(0)==1 && app.opacity(1)==0,
+        "Preview opened a conversation the player is not looking at");
+    capture(L"02-looked-only.png");
+    point(0);click();require(model.speaking()==0 && model.selections()==1,"Preview click did not reach the production renderer");
+    app.command(dg::preview::LookRowan);settle();
+    require(model.session(0).open && !model.session(1).open,"Looking at another NPC interrupted a spoken line");
+    point(0,1055,17);click();require(model.speaking()<0,"Preview Skip button did not finish the current reply");
+    require(model.session(0).snapshot->conversation.phase==1,"Preview lost progress");
+    away();
+    require(!model.session(0).open && model.session(1).open && model.session(1).snapshot->conversation.phase==0,
+        "Looking at another NPC did not replace the conversation");
+    capture(L"03-switching.png");fade();
+    require(app.opacity(0)==0 && app.opacity(1)==1,"Replaced conversation did not fade out");
+    const auto rowan=model.session(1).snapshot->conversation.id;
+    app.command(dg::preview::LookAway);fade();
+    require(model.session(1).open && app.opacity(1)==0,"Looking away ended instead of hiding the conversation");
+    app.command(dg::preview::LookRowan);fade();point(1);
+    require(model.focused()==1 && model.session(1).snapshot->conversation.id==rowan &&
+        model.session(1).snapshot->conversation.stage==dg::Stage::Waiting,"Looking back did not resume the same conversation");
+    capture(L"04-resumed.png");
+    app.model().distance(1,3);settle();require(model.session(1).open,"Preview left at exactly 3 meters");
+    app.model().distance(1,3.1f);fade();require(!model.session(1).open && !model.session(0).open,"Preview radius exit failed");
+    app.model().distance(1,2);fade();
+    require(model.session(1).snapshot->conversation.id!=rowan && model.session(1).snapshot->conversation.phase==0,
+        "Preview reused an ended conversation");
+    away();down=true;frame();point(1);down=false;settle();
+    require(model.selections()==1,"Dragging a held press into a panel selected a response");
+    point(1,400,300);wheel=-4;frame();for(int i=0;i<45;++i)frame();capture(L"05-scrolled.png");
+    away();require(model.focused()==-1,"Outside-panel input remained captured");
+    std::ofstream(output/L"validation.txt")<<"PASS: native window + DX11 startup; shared panel renderer; gaze-only conversation; selection; spoken line kept on glance; skip; switch with fade; look-away hide and resume; 3 m exit; reentry; held-click gating; scroll; outside-panel release.\n";
 }
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){

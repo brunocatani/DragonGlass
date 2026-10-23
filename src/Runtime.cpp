@@ -26,7 +26,13 @@ struct Entry {
     std::shared_ptr<DialogueSnapshot> snapshot;
     PanelAnchor anchor;
     std::uint64_t lastSkippedSpeech{};
+    // Presentation: shown follows gaze or the cursor; opacity fades toward it.
+    // A new entry starts shown so RPS validates its pose before native ownership.
+    float opacity{};
+    bool shown{true},presented{};
     bool closing{},leaveRequested{},stopRequested{},needsRefresh{true};
+    // Ended because the player chose another NPC; that NPC may be greeted again.
+    bool switched{};
 };
 struct State {
     const rpsui::sdk::ApiV1* api{};
@@ -42,7 +48,12 @@ struct State {
     std::mutex persistenceMutex;
     std::array<SavedSession,capacity> persisted{};
     std::uint32_t persistedCount{};
-    std::size_t discoveryCursor{},attemptCursor{},attemptCheckCursor{};
+    std::size_t attemptCursor{},attemptCheckCursor{};
+    GazeSweep sweep;
+    GazeDwell dwell;
+    std::optional<HeadPose> head;
+    bool headAvailable{true};
+    double lastSeconds{};
     std::atomic_bool loaded{},resetRequested{},faulted{};
     std::atomic_bool saving{};
     DWORD thread{};
@@ -86,21 +97,53 @@ bool refresh(Entry& value) {
     publish(value);
     return true;
 }
+bool remembered(std::uint32_t actor) noexcept {
+    const auto& attempted=state().attempted;
+    return actor && std::find(attempted.begin(),attempted.end(),actor)!=attempted.end();
+}
+void remember(std::uint32_t actor) noexcept {
+    auto& s=state();
+    if (actor && !remembered(actor)) s.attempted[s.attemptCursor++%capacity]=actor;
+}
+void hide(Entry& value) {
+    if (!value.presented) return;
+    auto& s=state();
+    rpsui::sdk::PanelPresentationV1 hidden;hidden.sequence=++value.sequence;
+    (void)s.api->submitPanelPresentation(s.owner,value.panel,&hidden);
+    value.presented=false;
+}
+bool pointed(const Entry& value) {
+    auto& s=state();
+    rpsui::sdk::PanelStateV1 panel;
+    return value.presented && s.api->getPanelState(s.owner,value.panel,&panel)==rpsui::sdk::ResultV1::Ok && panel.pointerValid;
+}
+// Fade an ending panel. One under the cursor vanishes at once so it never holds
+// the pointer's stick capture after its conversation is gone.
+void fadeOut(Entry& value,double elapsed) {
+    value.shown=false;
+    value.opacity=pointed(value)?0.f:fadeToward(value.opacity,false,elapsed);
+    value.view->setOpacity(value.opacity);
+    if (value.opacity<=0.f) hide(value);
+}
 void close(Entry& value) {
     if (value.closing) return;
     auto& s=state();
-    value.closing=true;value.conversation.stage=Stage::Ended;
+    value.closing=true;value.shown=false;value.conversation.stage=Stage::Ended;
     native::releasePresentation(value.identity.sceneId);
     s.controls.forget(value.conversation.id);
-    rpsui::sdk::PanelPresentationV1 presentation;
-    presentation.sequence=++value.sequence;
-    (void)s.api->submitPanelPresentation(s.owner,value.panel,&presentation);
-    value.view->publish({});
+    // The last text fades out with inactive rows.
+    publish(value);
+    // An ended NPC is not greeted again until the player leaves its radius;
+    // one the player turned away from for someone else may be greeted again.
+    if (value.switched) {
+        for (auto& attempted:s.attempted) if (attempted==value.identity.actorId) attempted=0;
+    } else remember(value.identity.actorId);
 }
 void retire() {
     auto& s=state();
     std::erase_if(s.entries,[&](const std::unique_ptr<Entry>& value) {
-        if (!value->closing) return false;
+        if (!value->closing || value->opacity>0.f) return false;
+        hide(*value);value->view->publish({});
         const auto result=s.cooperation->unregisterPanelSafely(s.owner,value->panel);
         // Busy has already closed callback admission; preserve context until
         // the next ordinary input callback can finish the handshake.
@@ -145,10 +188,38 @@ Entry* adopt(const native::Observation& observed) {
 }
 bool pose(Entry& value,const native::Observation& observation) {
     if (!value.anchor.ready()) return false;
+    value.view->setOpacity(value.opacity);
+    if (!value.shown && value.opacity<=0.f) {hide(value);return true;}
     rpsui::sdk::PanelPresentationV1 presentation;
     presentation.sequence=++value.sequence;presentation.open=1;
     presentation.pose=value.anchor.at(observation.npcPosition);
-    return state().api->submitPanelPresentation(state().owner,value.panel,&presentation)==rpsui::sdk::ResultV1::Ok;
+    if (state().api->submitPanelPresentation(state().owner,value.panel,&presentation)!=rpsui::sdk::ResultV1::Ok) return false;
+    value.presented=true;return true;
+}
+// The player looks at the NPC's body or at the panel beside it. Once shown, a
+// panel keeps showing inside a wider release cone.
+bool looked(const Entry& value,const native::Observation& observation) {
+    const auto& s=state();
+    if (!s.head) return true; // An HMD read failure never hides an open conversation.
+    const float cone=s.panelSettings.gazeAngleDegrees+(value.shown?gazeReleaseMarginDegrees:0.f);
+    if (angleToNpc(*s.head,observation.npcPosition,unitsPerMeter)<=cone) return true;
+    const auto panel=value.anchor.at(observation.npcPosition);
+    return angleToPanel(*s.head,{panel.center[0],panel.center[1],panel.center[2]},panel.physicalWidth*.5f)<=cone;
+}
+// Only one conversation exists at a time. Keep the native owner, else the
+// newest; the rest take the ordinary full exit. Covers save restores and
+// scenes the game starts itself while another conversation is retained.
+void keepSingleConversation() {
+    auto& s=state();
+    Entry* keeper=entry(s.controls.active());
+    if (keeper && (keeper->closing || keeper->leaveRequested)) keeper=nullptr;
+    if (!keeper) for (auto& value:s.entries) if (!value->closing && !value->leaveRequested &&
+        (!keeper || value->conversation.id>keeper->conversation.id)) keeper=value.get();
+    for (auto& value:s.entries) if (value.get()!=keeper && !value->closing && !value->leaveRequested) {
+        value->leaveRequested=true;
+        spdlog::info("Dialogue single-conversation exit actor={:08X} scene={:08X} kept actor={:08X}",
+            value->identity.actorId,value->identity.sceneId,keeper?keeper->identity.actorId:0);
+    }
 }
 Entry* presentCurrent(const native::Observation& current) {
     auto& s=state();auto* value=adopt(current);
@@ -196,9 +267,10 @@ bool reset() {
     native::setPresentationReady(false);
     native::resetOwnedPauses();
     for (const auto& saved:s.restore) if (saved.paused) native::setOwnedPause(saved.scene,true);
-    s.controls.reset();s.attempted={};s.discoveryCursor=0;s.nextDiscoveryFrame=0;
-    for (auto& value:s.entries) close(*value);
+    s.controls.reset();s.sweep.reset();s.dwell.reset();s.nextDiscoveryFrame=0;
+    for (auto& value:s.entries) {close(*value);value->opacity=0;}
     retire();
+    s.attempted={};
     return true;
 }
 bool finishExit(Entry& value) {
@@ -221,10 +293,13 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
     if (s.thread!=GetCurrentThreadId()) {
         native::setPresentationReady(false);return;
     }
+    const double elapsed=s.lastSeconds>0 && frame.seconds>s.lastSeconds ? frame.seconds-s.lastSeconds : 0;
+    s.lastSeconds=frame.seconds;
     if (s.resetRequested.load()) {
         if (!reset()) return;
         s.resetRequested=false;
     }
+    for (auto& value:s.entries) if (value->closing) fadeOut(*value,elapsed);
     retire();
     if (!s.loaded.load() || s.saving) return;
     const bool providerReady=!s.faulted && s.api->isFrameworkReady();
@@ -284,6 +359,13 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
     if (const auto stop=native::takeStopRequest()) if (auto* value=sceneEntry(stop)) {
         value->stopRequested=true;value->leaveRequested=true;
     }
+    keepSingleConversation();
+    s.head=native::headPose();
+    if (s.head.has_value()!=s.headAvailable) {
+        s.headAvailable=s.head.has_value();
+        if (s.headAvailable) spdlog::info("Dialogue gaze available");
+        else spdlog::warn("Dialogue gaze unavailable: HMD pose rejected; open panels stay visible and no conversation starts");
+    }
     SessionId focused{};
     for (auto& value:s.entries) {
         if (value->closing) continue;
@@ -295,15 +377,18 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
             value->leaveRequested=true;
         if (value->view->failed()) value->leaveRequested=true;
         if (value->leaveRequested) {
-            rpsui::sdk::PanelPresentationV1 hidden;hidden.sequence=++value->sequence;
-            (void)s.api->submitPanelPresentation(s.owner,value->panel,&hidden);
+            fadeOut(*value,elapsed);
+            if (observation) (void)pose(*value,*observation);
+            else {value->opacity=0;hide(*value);}
             continue;
         }
         if (value->needsRefresh) (void)refresh(*value);
+        // Cursor focus keeps a panel showing while the player reads it at an angle.
+        const bool cursor=pointed(*value);
+        value->shown=cursor || looked(*value,*observation);
+        value->opacity=fadeToward(value->opacity,value->shown,elapsed);
         if (!pose(*value,*observation)) continue;
-        rpsui::sdk::PanelStateV1 panel;
-        if (s.api->getPanelState(s.owner,value->panel,&panel)==rpsui::sdk::ResultV1::Ok && panel.pointerValid)
-            focused=value->conversation.id;
+        if (cursor && value->presented) focused=value->conversation.id;
     }
     s.controls.focus(focused);
     auto* active=entry(s.controls.active());
@@ -353,7 +438,7 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
                 value->identity.actorId,value->identity.sceneId,skip->speechKey);
         }
         const auto selection=value->view->takeSelection();
-        if (!selection || value->closing || !value->snapshot) continue;
+        if (!selection || value->closing || value->leaveRequested || !value->snapshot) continue;
         if (s.controls.select(value->conversation,*selection)) {
             const auto queued=s.controls.take(value->conversation);
             if (queued && queued->option<value->snapshot->choices.size()) {
@@ -366,25 +451,39 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
             }
         }
     }
-    if (providerReady && !native::entryPending() && !active && !focused && s.entries.size()<capacity && frame.sequence>=s.nextDiscoveryFrame) {
-        if (const auto candidate=native::nearbyCandidate(s.discoveryCursor,s.panelSettings.leaveDistanceMeters)) {
-            const bool known=std::any_of(s.entries.begin(),s.entries.end(),[&](const auto& value) {
-                return value->identity.actorId==*candidate && !value->closing;
-            });
-            if (!known && std::find(s.attempted.begin(),s.attempted.end(),*candidate)==s.attempted.end()) {
-                const auto result=native::begin(*candidate);
-                // Ambient speech/loading is temporary. Do not blacklist an
-                // otherwise eligible NPC until the player leaves the radius.
-                if (result==native::BeginResult::Busy) s.nextDiscoveryFrame=frame.sequence+90;
-                else {
-                    s.attempted[s.attemptCursor++%capacity]=*candidate;
-                    spdlog::info("Dialogue proximity request actor={:08X} accepted={} scene={:08X}",
-                        *candidate,result==native::BeginResult::Started,native::currentSceneId());
-                }
-                if (result==native::BeginResult::Started && native::completeEntry(providerReady,s.panelSettings.leaveDistanceMeters)) {
-                    if (const auto entered=native::observeCurrent()) (void)presentCurrent(*entered);
-                }
+    // Conversations start only with the closest NPC the player keeps looking at.
+    // Looking at another NPC ends a retained conversation only once its panel
+    // has faded, its cursor is gone, its NPC line has finished and the new NPC
+    // has a greeting, so a passing glance never loses a conversation.
+    const auto gazed=providerReady && s.head && !native::entryPending() ?
+        native::gazeCandidate(s.sweep,*s.head,s.panelSettings.gazeAngleDegrees,s.panelSettings.leaveDistanceMeters) : 0;
+    const auto chosen=s.dwell.update(gazed,frame.seconds);
+    if (chosen && !remembered(chosen) && frame.sequence>=s.nextDiscoveryFrame) {
+        Entry* live{};bool exiting{};
+        for (auto& value:s.entries) if (!value->closing) {
+            if (value->leaveRequested) exiting=true;
+            else live=value.get();
+        }
+        if (!live && !exiting) {
+            const auto result=native::begin(chosen);
+            // Ambient speech/loading is temporary. Do not blacklist an
+            // otherwise eligible NPC until the player leaves the radius.
+            if (result==native::BeginResult::Busy) s.nextDiscoveryFrame=frame.sequence+90;
+            else {
+                remember(chosen);
+                spdlog::info("Dialogue gaze request actor={:08X} accepted={} scene={:08X}",
+                    chosen,result==native::BeginResult::Started,native::currentSceneId());
             }
+            if (result==native::BeginResult::Started && native::completeEntry(providerReady,s.panelSettings.leaveDistanceMeters)) {
+                if (const auto entered=native::observeCurrent()) (void)presentCurrent(*entered);
+            }
+        } else if (live && live->identity.actorId!=chosen && !live->shown && live->opacity<=0.f &&
+            live->conversation.id!=focused && !(live==active && live->conversation.stage==Stage::Speaking)) {
+            if (native::canGreet(chosen)) {
+                live->leaveRequested=true;live->switched=true;
+                spdlog::info("Dialogue gaze switch from actor={:08X} scene={:08X} to actor={:08X}",
+                    live->identity.actorId,live->identity.sceneId,chosen);
+            } else s.nextDiscoveryFrame=frame.sequence+90;
         }
     }
     for (unsigned work=0;work<4;++work) {

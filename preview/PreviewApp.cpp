@@ -1,5 +1,6 @@
 #include "PreviewApp.h"
 #include "DialogueStyle.h"
+#include "Gaze.h"
 #include <algorithm>
 #include <stdexcept>
 
@@ -13,6 +14,7 @@ void App::command(unsigned value){
     constexpr float distances[]{2.f,2.9f,3.f,3.1f};
     if(value>=IrisNear && value<=IrisOutside)model_.distance(0,distances[value-IrisNear]);
     if(value>=RowanNear && value<=RowanOutside)model_.distance(1,distances[value-RowanNear]);
+    if(value==LookIris)model_.look(0);else if(value==LookRowan)model_.look(1);else if(value==LookAway)model_.look(-1);
 }
 App::App(ID3D11Device* device,ID3D11DeviceContext* context):device_(device),context_(context){
     D3D11_TEXTURE2D_DESC desc{};desc.Width=panelPixelWidth;desc.Height=panelPixelHeight;desc.ArraySize=desc.MipLevels=1;
@@ -39,9 +41,13 @@ void App::draw(float width,float height){
     ImGui::PushFont(nullptr,30);ImGui::TextUnformatted("DG DIALOGUE");ImGui::PopFont();
     ImGui::TextDisabled("DESKTOP PREVIEW");ImGui::Spacing();ImGui::Separator();ImGui::Spacing();
     ImGui::TextDisabled("DISPLAY");
-    if(ImGui::RadioButton("Both conversations",display_==2))display_=2;
+    if(ImGui::RadioButton("Both NPCs",display_==2))display_=2;
     if(ImGui::RadioButton("Iris only",display_==0))display_=0;
     if(ImGui::RadioButton("Rowan only",display_==1))display_=1;
+    ImGui::Dummy({0,20});ImGui::TextDisabled("LOOKING AT");
+    if(ImGui::RadioButton("Iris",model_.looked()==0))model_.look(0);
+    ImGui::SameLine();if(ImGui::RadioButton("Rowan",model_.looked()==1))model_.look(1);
+    ImGui::SameLine();if(ImGui::RadioButton("Away",model_.looked()<0))model_.look(-1);
     ImGui::Dummy({0,20});ImGui::TextDisabled("POINTER HAND");
     if(ImGui::RadioButton("Right",!left_))left_=false;
     ImGui::SameLine();if(ImGui::RadioButton("Left",left_))left_=true;
@@ -57,10 +63,10 @@ void App::draw(float width,float height){
     ImGui::BeginDisabled(model_.speaking()<0);
     if(ImGui::Button("Finish spoken reply",{rail-18,42}))model_.finishReply();
     ImGui::EndDisabled();
-    if(ImGui::Button("Reset conversations",{rail-18,42}))model_.reset();
+    if(ImGui::Button("Reset conversation",{rail-18,42}))model_.reset();
     ImGui::Dummy({0,20});ImGui::Separator();ImGui::Spacing();
     ImGui::TextDisabled("MOUSE   Aim / select");ImGui::TextDisabled("WHEEL   Scroll responses");
-    ImGui::TextWrapped("Point away to pause. Return to the panel to resume.");
+    ImGui::TextWrapped("Look or point away to hide and pause. Look at the other NPC to switch.");
     ImGui::EndChild();ImGui::SameLine(rail+50);
     }
     ImGui::BeginChild("Panel area",{0,0},false,ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse);
@@ -78,7 +84,7 @@ void App::draw(float width,float height){
         rects_[i]={{x,top},{x+panelWidth,top+panelHeight}};
     }
     int hover=-1;
-    for(int i=0;i<2;++i)if(model_.session(i).open && !model_.session(i).leaving && rects_[i].contains(mouse))hover=i;
+    for(int i=0;i<2;++i)if(model_.session(i).open && !model_.session(i).leaving && opacity_[i]>0 && rects_[i].contains(mouse))hover=i;
     // Carrying a held click across panel boundaries cannot confirm a response.
     if(down && !down_)pressPanel_=hover;
     if(down && hover!=pressPanel_)pressPanel_=-1;
@@ -87,11 +93,13 @@ void App::draw(float width,float height){
     model_.focus(hover);
     const float scroll=std::clamp(wheelDebt_,-7*dt,7*dt);wheelDebt_-=scroll;
     for(int i=0;i<2;++i){
-        if(rects_[i].max.x<=rects_[i].min.x)continue;
         const auto& s=model_.session(i);
+        // Same visibility rule as the game: the looked-at or pointed-at panel shows; others fade out.
+        opacity_[i]=fadeToward(opacity_[i],s.open && !s.leaving && (model_.looked()==i || hover==i),dt);
+        if(rects_[i].max.x<=rects_[i].min.x || opacity_[i]<=0)continue;
         ImGui::SetCursorScreenPos(rects_[i].min);
-        if(!s.open || s.leaving)continue;
         if(published_[i]!=s.snapshot){panels_[i].publish(s.snapshot);published_[i]=s.snapshot;}
+        panels_[i].setOpacity(opacity_[i]);
         rpsui::sdk::PanelRenderFrameV1 frame;
         frame.d3dDevice=device_.Get();frame.d3dContext=context_.Get();frame.renderTargetView=targets_[i].target.Get();
         frame.pixelWidth=panelPixelWidth;frame.pixelHeight=panelPixelHeight;frame.deltaSeconds=dt;frame.frameSequence=++sequence_;
