@@ -36,7 +36,7 @@ struct NativeScene {
 std::map<std::uint32_t,NativeScene> scenes;
 std::uint32_t current{},stopRequest{},pendingScene{},presentedScene{},candidate{};
 std::vector<std::uint32_t> exits,suspends,resumes;
-struct Panel {void* context{};bool open{};rpsui::sdk::PanelPoseV1 pose;};
+struct Panel {void* context{};bool open{};rpsui::api::framework::PanelPose pose;};
 std::map<std::uint64_t,Panel> panels;
 std::uint64_t focus{};
 bool retireBusy{},providerReady{true},resumeFailure{},leaveFailure{},presentationFailure{},serviceBeforePose{};
@@ -58,7 +58,7 @@ DialoguePanel::~DialoguePanel()=default;
 void DialoguePanel::publish(std::shared_ptr<const DialogueSnapshot> value) noexcept {snapshot_.store(std::move(value));}
 std::optional<Selection> DialoguePanel::takeSelection() noexcept {return std::exchange(selection_,{});}
 std::optional<SkipRequest> DialoguePanel::takeSkip() noexcept {return std::exchange(skip_,{});}
-void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1*,void* context) noexcept {
+void RPSUI_CALL DialoguePanel::render(const rpsui::api::framework::PanelRenderFrame*,void* context) noexcept {
     static_cast<DialoguePanel*>(context)->selection_=std::exchange(fixture::clicked,{});
     static_cast<DialoguePanel*>(context)->skip_=std::exchange(fixture::skipClicked,{});
 }
@@ -160,27 +160,27 @@ BeginResult begin(std::uint32_t actor) {
 std::optional<double> distanceMeters(std::uint32_t) {return 2.0;}
 }
 namespace {
-using namespace rpsui::sdk;
+using namespace rpsui::api;
 bool RPSUI_CALL ready() noexcept {return fixture::providerReady;}
-ResultV1 RPSUI_CALL registerPanel(std::uint64_t owner,const PanelRegistrationV1* registration,std::uint64_t* handle) noexcept {
+Result RPSUI_CALL registerPanel(std::uint64_t owner,const framework::PanelRegistration* registration,std::uint64_t* handle) noexcept {
     const auto result=rpsui::FrameworkRuntime::get().registerFocusedPanel(owner,*registration,*handle);
-    if(result==ResultV1::Ok)fixture::panels[*handle].context=registration->userData;
+    if(result==Result::Ok)fixture::panels[*handle].context=registration->userData;
     return result;
 }
-ResultV1 RPSUI_CALL present(std::uint64_t owner,std::uint64_t handle,const PanelPresentationV1* value) noexcept {
-    if(fixture::presentationFailure)return ResultV1::InvalidArgument;
+Result RPSUI_CALL present(std::uint64_t owner,std::uint64_t handle,const framework::PanelPresentation* value) noexcept {
+    if(fixture::presentationFailure)return Result::InvalidArgument;
     const auto result=rpsui::FrameworkRuntime::get().submitPanelPresentation(owner,handle,*value);
-    if(result!=ResultV1::Ok)return result;
-    auto& p=fixture::panels.at(handle);p.open=value->open!=0;p.pose=value->pose;return ResultV1::Ok;
+    if(result!=Result::Ok)return result;
+    auto& p=fixture::panels.at(handle);p.open=value->open!=0;p.pose=value->pose;return Result::Ok;
 }
-ResultV1 RPSUI_CALL get(std::uint64_t,std::uint64_t handle,PanelStateV1* result) noexcept {
+Result RPSUI_CALL get(std::uint64_t,std::uint64_t handle,framework::PanelState* result) noexcept {
     const auto& p=fixture::panels.at(handle);result->open=p.open;result->pointerValid=p.open && fixture::focus==handle;
-    result->pose=p.pose;return ResultV1::Ok;
+    result->pose=p.pose;return Result::Ok;
 }
-ResultV1 RPSUI_CALL retire(std::uint64_t owner,std::uint64_t handle) noexcept {
-    if(fixture::retireBusy)return ResultV1::CallbackBusy;
+Result RPSUI_CALL retire(std::uint64_t owner,std::uint64_t handle) noexcept {
+    if(fixture::retireBusy)return Result::CallbackBusy;
     const auto result=rpsui::FrameworkRuntime::get().unregisterPanelSafely(owner,handle);
-    if(result==ResultV1::Ok || result==ResultV1::PanelNotRegistered)fixture::panels.erase(handle);
+    if(result==Result::Ok || result==Result::PanelNotRegistered)fixture::panels.erase(handle);
     return result;
 }
 }
@@ -188,24 +188,24 @@ int main() try {
     REL::testRunning=true;
     using namespace dg;using fixture::require;
     auto& s=dg::state();
-    ApiV1 api;api.isFrameworkReady=&ready;api.submitPanelPresentation=&present;api.getPanelState=&get;
-    FocusedPanelApiV1 focusedApi;focusedApi.registerPanel=&registerPanel;
-    CooperationApiV1 cooperation;cooperation.unregisterPanelSafely=&retire;
-    ConsumerRegistrationV1 consumer;strcpy_s(consumer.consumerId,"DGDialogue-test");strcpy_s(consumer.displayName,"Dialogue contract test");
-    ConsumerHandleV1 owner;
-    require(rpsui::FrameworkRuntime::get().registerConsumer(consumer,owner)==ResultV1::Ok,"real framework consumer rejected");
+    framework::Api api;api.isFrameworkReady=&ready;api.submitPanelPresentation=&present;api.getPanelState=&get;
+    focused_panel::Api focusedApi;focusedApi.registerPanel=&registerPanel;
+    cooperation::Api cooperation;cooperation.unregisterPanelSafely=&retire;
+    framework::ConsumerRegistration consumer;strcpy_s(consumer.consumerId,"DGDialogue-test");strcpy_s(consumer.displayName,"Dialogue contract test");
+    framework::ConsumerHandle owner;
+    require(rpsui::FrameworkRuntime::get().registerConsumer(consumer,owner)==Result::Ok,"real framework consumer rejected");
     s.api=&api;s.focusedApi=&focusedApi;s.cooperation=&cooperation;s.owner=owner.ownerToken;s.loaded=true;
-    PanelRegistrationV1 rejected;strcpy_s(rejected.panelId,"old-400px");strcpy_s(rejected.displayName,"Rejected old texture");
-    rejected.pixelWidth=1120;rejected.pixelHeight=400;rejected.flags=static_cast<unsigned>(PanelFlagV1::FixedSize);
+    framework::PanelRegistration rejected;strcpy_s(rejected.panelId,"old-400px");strcpy_s(rejected.displayName,"Rejected old texture");
+    rejected.pixelWidth=1120;rejected.pixelHeight=400;rejected.flags=static_cast<unsigned>(framework::PanelFlag::FixedSize);
     rejected.renderCallback=&DialoguePanel::render;std::uint64_t rejectedHandle{};
-    require(rpsui::FrameworkRuntime::get().registerFocusedPanel(s.owner,rejected,rejectedHandle)==ResultV1::InvalidArgument,
+    require(rpsui::FrameworkRuntime::get().registerFocusedPanel(s.owner,rejected,rejectedHandle)==Result::InvalidArgument,
         "reported 400px rejection was not reproduced against the real RPS registry");
     fixture::scenes[201]={.observation={{101,201,301,3},Stage::Waiting,{0,140,0},{0,0,0}}};
     fixture::scenes[202]={.observation={{102,202,302,7},Stage::Waiting,{20,140,0},{0,0,0}},.parked=true};
     fixture::current=0;fixture::pendingScene=201;
     require(!dg::ownsNativeDialogueUpdate(true,fixture::current,fixture::presentedScene),
         "native startup suppressed before the player attached to the NPC scene");
-    InputFrameV1 frame;frame.ready=true;
+    input::Frame frame;frame.ready=true;
     // 0.125 s per callback: fades finish in three steps, gaze dwell in four.
     const auto step=[&] {++frame.sequence;frame.seconds+=.125;dg::tick(frame);};
     const auto steps=[&](unsigned count) {for(unsigned i=0;i<count;++i)step();};
@@ -405,10 +405,10 @@ int main() try {
     auto& host=rpsui::FrameworkRuntime::get();host.setRendererReady(true);
     rejected.pixelWidth=panelPixelWidth;rejected.pixelHeight=panelPixelHeight;
     strcpy_s(rejected.panelId,"scroll-contract");std::uint64_t scrollPanel{};
-    require(host.registerFocusedPanel(s.owner,rejected,scrollPanel)==ResultV1::Ok,"scroll fixture rejected");
-    PanelPresentationV1 scrollPose;scrollPose.sequence=1;scrollPose.open=1;scrollPose.pose.physicalHeight=scrollPose.pose.physicalWidth*400.f/1120.f;
-    require(host.submitPanelPresentation(s.owner,scrollPanel,scrollPose)==ResultV1::Ok,"scroll pose rejected");
-    InputFrameV1 inputFrame;inputFrame.ready=true;inputFrame.sequence=100000;
+    require(host.registerFocusedPanel(s.owner,rejected,scrollPanel)==Result::Ok,"scroll fixture rejected");
+    framework::PanelPresentation scrollPose;scrollPose.sequence=1;scrollPose.open=1;scrollPose.pose.physicalHeight=scrollPose.pose.physicalWidth*400.f/1120.f;
+    require(host.submitPanelPresentation(s.owner,scrollPanel,scrollPose)==Result::Ok,"scroll pose rejected");
+    input::Frame inputFrame;inputFrame.ready=true;inputFrame.sequence=100000;
     inputFrame.hands[0].valid=true;inputFrame.hands[0].position[1]=-100;inputFrame.hands[0].forward[1]=1;
     inputFrame.hands[0].stick[1]=.8f;
     const auto sample=[&] {++inputFrame.sequence;host.handleInputFrame(inputFrame);rpsui::RenderPanelBatch result;host.snapshotRenderPanels(result);return result;};
@@ -417,7 +417,7 @@ int main() try {
         rpsui::input::stickCaptured[0] && !rpsui::input::stickCaptured[1],"left pointer did not own vertical scroll/capture");
     inputFrame.hands[0].valid=false;inputFrame.hands[1]=inputFrame.hands[0];inputFrame.hands[1].valid=true;inputFrame.hands[1].stick[1]=-.8f;
     routed=sample();routed=sample();
-    require(routed.panels[0].pointerHand==PhysicalHandV1::Right && routed.panels[0].scrollAxisY<0 &&
+    require(routed.panels[0].pointerHand==framework::PhysicalHand::Right && routed.panels[0].scrollAxisY<0 &&
         !rpsui::input::stickCaptured[0] && rpsui::input::stickCaptured[1],"right pointer did not take scroll/capture ownership");
     inputFrame.hands[1].forward[0]=1;inputFrame.hands[1].forward[1]=0;routed=sample();
     require(!routed.panels[0].pointerValid && routed.panels[0].scrollAxisY==0 &&
@@ -427,7 +427,7 @@ int main() try {
     PanelAnchor customized;
     require(customized.initialize({0,140,0},{0,0,0},adjusted),"custom panel anchor rejected");
     scrollPose.pose=customized.at({0,140,0});++scrollPose.sequence;
-    require(host.submitPanelPresentation(s.owner,scrollPanel,scrollPose)==ResultV1::Ok &&
+    require(host.submitPanelPresentation(s.owner,scrollPanel,scrollPose)==Result::Ok &&
         std::abs(scrollPose.pose.center[0]+56.f)<.001f && std::abs(scrollPose.pose.center[1]-126.f)<.001f &&
         std::abs(scrollPose.pose.center[2]-126.f)<.001f && std::abs(scrollPose.pose.physicalWidth-112.f)<.001f,
         "INI-adjusted geometry failed the actual RPS pose contract");

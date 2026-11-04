@@ -1,6 +1,6 @@
 #pragma once
 #include "DialogueModel.h"
-#include "RPSUIFrameworkApi.h"
+#include <RPS_UI_Framework/Framework.h>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -23,7 +23,7 @@ public:
     void publish(std::shared_ptr<const DialogueSnapshot> value) noexcept;
     std::optional<Selection> takeSelection() noexcept;
     std::optional<SkipRequest> takeSkip() noexcept;
-    static void RPSUI_CALL render(const rpsui::sdk::PanelRenderFrameV1*,void*) noexcept;
+    static void RPSUI_CALL render(const rpsui::api::framework::PanelRenderFrame*,void*) noexcept;
     [[nodiscard]] bool failed() const noexcept {return failed_.load();}
     // Game thread sets, render thread reads. Rows accept input only when opaque,
     // so a panel fading in or out can never confirm a response.

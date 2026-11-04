@@ -4,9 +4,10 @@
 #include "DialogueRange.h"
 #include "PanelAnchor.h"
 #include "NativeDialogue.h"
-#include "RPSUICooperationApi.h"
-#include "RPSUIFocusedPanelApi.h"
-#include "RPSUIInputApi.h"
+#include <RPS_UI_Framework/Client.h>
+#include <RPS_UI_Framework/Cooperation.h>
+#include <RPS_UI_Framework/FocusedPanel.h>
+#include <RPS_UI_Framework/Input.h>
 
 namespace dg {
 namespace {
@@ -35,10 +36,10 @@ struct Entry {
     bool switched{};
 };
 struct State {
-    const rpsui::sdk::ApiV1* api{};
-    const rpsui::sdk::FocusedPanelApiV1* focusedApi{};
-    const rpsui::sdk::CooperationApiV1* cooperation{};
-    const rpsui::sdk::InputApiV1* input{};
+    const rpsui::api::framework::Api* api{};
+    const rpsui::api::focused_panel::Api* focusedApi{};
+    const rpsui::api::cooperation::Api* cooperation{};
+    const rpsui::api::input::Api* input{};
     std::uint64_t owner{},subscription{},nextId{1};
     ConversationState controls;
     PanelSettings panelSettings;
@@ -108,14 +109,14 @@ void remember(std::uint32_t actor) noexcept {
 void hide(Entry& value) {
     if (!value.presented) return;
     auto& s=state();
-    rpsui::sdk::PanelPresentationV1 hidden;hidden.sequence=++value.sequence;
+    rpsui::api::framework::PanelPresentation hidden;hidden.sequence=++value.sequence;
     (void)s.api->submitPanelPresentation(s.owner,value.panel,&hidden);
     value.presented=false;
 }
 bool pointed(const Entry& value) {
     auto& s=state();
-    rpsui::sdk::PanelStateV1 panel;
-    return value.presented && s.api->getPanelState(s.owner,value.panel,&panel)==rpsui::sdk::ResultV1::Ok && panel.pointerValid;
+    rpsui::api::framework::PanelState panel;
+    return value.presented && s.api->getPanelState(s.owner,value.panel,&panel)==rpsui::api::Result::Ok && panel.pointerValid;
 }
 // Fade an ending panel. One under the cursor vanishes at once so it never holds
 // the pointer's stick capture after its conversation is gone.
@@ -147,7 +148,7 @@ void retire() {
         const auto result=s.cooperation->unregisterPanelSafely(s.owner,value->panel);
         // Busy has already closed callback admission; preserve context until
         // the next ordinary input callback can finish the handshake.
-        return result==rpsui::sdk::ResultV1::Ok || result==rpsui::sdk::ResultV1::PanelNotRegistered;
+        return result==rpsui::api::Result::Ok || result==rpsui::api::Result::PanelNotRegistered;
     });
 }
 Entry* adopt(const native::Observation& observed) {
@@ -166,17 +167,17 @@ Entry* adopt(const native::Observation& observed) {
         value->anchor=previous->anchor;break;
     }
     if (!value->anchor.ready() && !value->anchor.initialize(observed.npcPosition,observed.playerPosition,s.panelSettings)) return nullptr;
-    rpsui::sdk::PanelRegistrationV1 registration;
+    rpsui::api::framework::PanelRegistration registration;
     std::snprintf(registration.panelId,sizeof(registration.panelId),"DGDialogue_%llu",value->conversation.id);
     std::snprintf(registration.displayName,sizeof(registration.displayName),"Dialogue %08X",observed.identity.actorId);
     registration.pixelWidth=panelPixelWidth;registration.pixelHeight=panelPixelHeight;
     registration.defaultPhysicalWidth=s.panelSettings.widthMeters*unitsPerMeter;
     registration.minimumPhysicalWidth=registration.maximumPhysicalWidth=registration.defaultPhysicalWidth;
-    registration.flags=static_cast<unsigned>(rpsui::sdk::PanelFlagV1::Transparent)|
-        static_cast<unsigned>(rpsui::sdk::PanelFlagV1::FixedSize);
+    registration.flags=static_cast<unsigned>(rpsui::api::framework::PanelFlag::Transparent)|
+        static_cast<unsigned>(rpsui::api::framework::PanelFlag::FixedSize);
     registration.sortOrder=100;registration.renderCallback=&DialoguePanel::render;registration.userData=value->view.get();
     const auto result=s.focusedApi->registerPanel(s.owner,&registration,&value->panel);
-    if (result!=rpsui::sdk::ResultV1::Ok) {
+    if (result!=rpsui::api::Result::Ok) {
         spdlog::error("Dialogue panel registration failed: {}",static_cast<unsigned>(result));return nullptr;
     }
     auto* resultValue=value.get();
@@ -190,10 +191,10 @@ bool pose(Entry& value,const native::Observation& observation) {
     if (!value.anchor.ready()) return false;
     value.view->setOpacity(value.opacity);
     if (!value.shown && value.opacity<=0.f) {hide(value);return true;}
-    rpsui::sdk::PanelPresentationV1 presentation;
+    rpsui::api::framework::PanelPresentation presentation;
     presentation.sequence=++value.sequence;presentation.open=1;
     presentation.pose=value.anchor.at(observation.npcPosition);
-    if (state().api->submitPanelPresentation(state().owner,value.panel,&presentation)!=rpsui::sdk::ResultV1::Ok) return false;
+    if (state().api->submitPanelPresentation(state().owner,value.panel,&presentation)!=rpsui::api::Result::Ok) return false;
     value.presented=true;return true;
 }
 // The player looks at the NPC's body or at the panel beside it. Once shown, a
@@ -286,7 +287,7 @@ bool finishExit(Entry& value) {
     }
     native::setOwnedPause(value.identity.sceneId,false);close(value);return true;
 }
-void tick(const rpsui::sdk::InputFrameV1& frame) {
+void tick(const rpsui::api::input::Frame& frame) {
     auto& s=state();
     if (!s.thread) s.thread=GetCurrentThreadId();
     s.inputSequence=frame.sequence;
@@ -504,8 +505,8 @@ void tick(const rpsui::sdk::InputFrameV1& frame) {
         }
     }
 }
-void RPSUI_CALL onFrame(const rpsui::sdk::InputFrameV1* frame,void*) noexcept {
-    try {if (frame && frame->structSize>=sizeof(*frame)) tick(*frame);}
+void RPSUI_CALL onFrame(const rpsui::api::input::Frame* frame,void*) noexcept {
+    try {if (frame && frame->size>=sizeof(*frame)) tick(*frame);}
     catch (...) {
         if (!state().faulted.exchange(true)) spdlog::error("Dialogue callback failed; closing owned conversations on the game thread");
     }
@@ -518,14 +519,14 @@ void configurePanel(const PanelSettings& settings) {
 bool startRuntime() {
     auto& s=state();
     if (s.subscription) return true;
-    s.api=rpsui::sdk::RequestApiV1();s.focusedApi=rpsui::sdk::RequestFocusedPanelApiV1();
-    s.cooperation=rpsui::sdk::RequestCooperationApiV1();s.input=rpsui::sdk::RequestInputApiV1();
-    if (!s.api || !s.focusedApi || !s.cooperation || !s.input) return false;
-    rpsui::sdk::ConsumerRegistrationV1 registration;
+    const auto module=GetModuleHandleW(rpsui::api::kModuleName);
+    const auto query=module?reinterpret_cast<rpsui::api::QueryInterfaceV1>(GetProcAddress(module,rpsui::api::kQueryExportName)):nullptr;
+    if (rpsui::api::acquire(query,s.api)!=rpsui::api::Result::Ok || rpsui::api::acquire(query,s.focusedApi)!=rpsui::api::Result::Ok ||
+        rpsui::api::acquire(query,s.cooperation)!=rpsui::api::Result::Ok || rpsui::api::acquire(query,s.input)!=rpsui::api::Result::Ok) return false;
+    rpsui::api::framework::ConsumerRegistration registration;
     strcpy_s(registration.consumerId,"DGDialogue");strcpy_s(registration.displayName,"DG Dialogue");
-    registration.requestedFeatures=s.api->featureBits;
-    rpsui::sdk::ConsumerHandleV1 owner;
-    if (s.api->registerConsumer(&registration,&owner)!=rpsui::sdk::ResultV1::Ok) return false;
+    rpsui::api::framework::ConsumerHandle owner;
+    if (s.api->registerConsumer(&registration,&owner)!=rpsui::api::Result::Ok) return false;
     s.owner=owner.ownerToken;s.subscription=s.input->subscribe(&onFrame,nullptr);
     if (!s.subscription) {(void)s.cooperation->unregisterConsumerSafely(s.owner);s.owner=0;return false;}
     return true;

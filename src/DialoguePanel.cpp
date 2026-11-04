@@ -45,8 +45,8 @@ std::optional<SkipRequest> DialoguePanel::takeSkip() noexcept {
     if (!lock.owns_lock()) return {};
     return std::exchange(skip_,{});
 }
-void RPSUI_CALL DialoguePanel::render(const rpsui::sdk::PanelRenderFrameV1* frame,void* data) noexcept {
-    if (!frame || !data || frame->structSize<sizeof(*frame)) return;
+void RPSUI_CALL DialoguePanel::render(const rpsui::api::framework::PanelRenderFrame* frame,void* data) noexcept {
+    if (!frame || !data || frame->size<sizeof(*frame)) return;
     auto& self=*static_cast<DialoguePanel*>(data);
     struct ClearCurrentContext {~ClearCurrentContext(){ImGui::SetCurrentContext(nullptr);}} clearContext;
     try {

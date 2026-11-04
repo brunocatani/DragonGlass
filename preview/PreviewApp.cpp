@@ -100,7 +100,7 @@ void App::draw(float width,float height){
         ImGui::SetCursorScreenPos(rects_[i].min);
         if(published_[i]!=s.snapshot){panels_[i].publish(s.snapshot);published_[i]=s.snapshot;}
         panels_[i].setOpacity(opacity_[i]);
-        rpsui::sdk::PanelRenderFrameV1 frame;
+        rpsui::api::framework::PanelRenderFrame frame;
         frame.d3dDevice=device_.Get();frame.d3dContext=context_.Get();frame.renderTargetView=targets_[i].target.Get();
         frame.pixelWidth=panelPixelWidth;frame.pixelHeight=panelPixelHeight;frame.deltaSeconds=dt;frame.frameSequence=++sequence_;
         frame.pointerValid=hover==i;
@@ -108,7 +108,7 @@ void App::draw(float width,float height){
         frame.pointerPixelY=(mouse.y-rects_[i].min.y)*panelPixelHeight/panelHeight;
         frame.primaryDown=down && pressPanel_==i && hover==i;
         frame.scrollAxisY=hover==i?scroll/(7*dt):0;
-        frame.pointerHand=left_?rpsui::sdk::PhysicalHandV1::Left:rpsui::sdk::PhysicalHandV1::Right;
+        frame.pointerHand=left_?rpsui::api::framework::PhysicalHand::Left:rpsui::api::framework::PhysicalHand::Right;
         const float clear[4]{};context_->ClearRenderTargetView(targets_[i].target.Get(),clear);
         DialoguePanel::render(&frame,&panels_[i]);ImGui::SetCurrentContext(host);
         if(panels_[i].failed())throw std::runtime_error("Shared dialogue panel renderer failed");

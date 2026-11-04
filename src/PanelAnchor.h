@@ -1,7 +1,7 @@
 #pragma once
 #include "PanelSettings.h"
 #include "DialoguePanel.h"
-#include "RPSUIFrameworkApi.h"
+#include <RPS_UI_Framework/Framework.h>
 #include <array>
 #include <cmath>
 #include <numbers>
@@ -33,7 +33,7 @@ public:
         ready_=true;return true;
     }
     bool ready() const noexcept {return ready_;}
-    rpsui::sdk::PanelPoseV1 at(const std::array<float,3>& npc) const noexcept {
+    rpsui::api::framework::PanelPose at(const std::array<float,3>& npc) const noexcept {
         auto value=pose_;
         for(unsigned i=0;i<3;++i)value.center[i]=npc[i]+offset_[i];
         return value;
@@ -41,6 +41,6 @@ public:
 private:
     bool ready_{};
     std::array<float,3> offset_{};
-    rpsui::sdk::PanelPoseV1 pose_;
+    rpsui::api::framework::PanelPose pose_;
 };
 }

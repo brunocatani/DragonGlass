@@ -65,7 +65,7 @@ add_test(NAME DGDialogue.PanelSettings COMMAND DGPanelSettingsTests "${PROJECT_S
 # Validate the consumer's actual registration and pose against the owning
 # framework implementation. An always-successful provider fake hid the 400px
 # texture rejection; engine/input acquisition alone remains isolated below.
-get_filename_component(RPS_UI_SOURCE_DIR "${RPS_UI_INCLUDE_DIR}/../../src" ABSOLUTE)
+get_filename_component(RPS_UI_SOURCE_DIR "${RPS_UI_INCLUDE_DIR}/../src" ABSOLUTE)
 if(NOT EXISTS "${RPS_UI_SOURCE_DIR}/FrameworkRuntime.cpp" OR
    NOT EXISTS "${RPS_UI_SOURCE_DIR}/WorldDrawStore.cpp" OR
    NOT EXISTS "${F4VR_COMMON_FRAMEWORK_PATH}/src/vrcf/VRControllersManager.h")

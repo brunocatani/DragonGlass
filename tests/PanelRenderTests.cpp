@@ -20,7 +20,7 @@ int main() try {
     ComPtr<ID3D11Texture2D> texture;ComPtr<ID3D11RenderTargetView> target;
     check(device->CreateTexture2D(&desc,nullptr,&texture));
     check(device->CreateRenderTargetView(texture.Get(),nullptr,&target));
-    rpsui::sdk::PanelRenderFrameV1 frame;
+    rpsui::api::framework::PanelRenderFrame frame;
     frame.d3dDevice=device.Get();frame.d3dContext=context.Get();frame.renderTargetView=target.Get();
     frame.pixelWidth=dg::panelPixelWidth;frame.pixelHeight=dg::panelPixelHeight;frame.deltaSeconds=1.f/60;
     auto snapshot=std::make_shared<dg::DialogueSnapshot>();
