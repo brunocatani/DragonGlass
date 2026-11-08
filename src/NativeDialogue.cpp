@@ -3,6 +3,7 @@
 #include "NativeMemory.h"
 #include "DialogueEntry.h"
 #include "DialogueRange.h"
+#include <RPS/Runtime/HookChain.h>
 
 namespace dg::native {
 namespace {
@@ -37,14 +38,16 @@ SceneUpdate originalSceneUpdate{};
 template<class T> T function(std::uintptr_t rva) noexcept {
     return reinterpret_cast<T>(image+rva);
 }
+// The native bytes, or another plugin's detour at that entry: DG only calls
+// these functions, and calling the entry runs them either way.
 bool guard(std::uintptr_t rva,std::initializer_list<std::uint8_t> expected) {
-    std::array<std::uint8_t,32> bytes{};
-    if (expected.size()>bytes.size() || !copy(reinterpret_cast<void*>(image+rva),bytes.data(),expected.size()) ||
-        !std::equal(expected.begin(),expected.end(),bytes.begin())) {
+    if (!RPS::Runtime::HookChain::resolveEntry(image+rva,{expected.begin(),expected.size()})) {
         spdlog::error("DG native boundary rejected at RVA {:X}",rva); return false;
     }
     return true;
 }
+// What the gun-pose call reached: the native dispatch or another plugin's detour.
+std::uintptr_t gunPoseCallee{};
 RE::PlayerCharacter* player() noexcept {
     RE::PlayerCharacter* value{};
     return read(image+0x5b043f0,value) && plausible(reinterpret_cast<std::uintptr_t>(value)) ? value : nullptr;
@@ -206,7 +209,7 @@ bool dialogueGunPoseHook(RE::Actor* actor,std::uint32_t requestedPose) noexcept 
     // Only CE9CA0's entry call is intercepted. E561E0 dispatches a gun-pose
     // action; ordinary weapon input and other callers retain that function.
     if (actor==player() && managedContext()) return true;
-    return function<bool(*)(RE::Actor*,std::uint32_t)>(0xe561e0)(actor,requestedPose);
+    return reinterpret_cast<bool(*)(RE::Actor*,std::uint32_t)>(gunPoseCallee)(actor,requestedPose);
 }
 void sceneActiveHook(void* scene,bool active) noexcept {
     const auto id=formId(scene);
@@ -233,9 +236,17 @@ struct Hook {
     void* continuation{};
 };
 void* prepareHook(Hook& hook) {
+    const auto resolved=RPS::Runtime::HookChain::resolveEntry(image+hook.rva,hook.prefix);
+    if (!resolved) return nullptr;
+    if (resolved.foreign()) {
+        // Another plugin's jump replaces the prologue: its detour is the
+        // continuation, and DG's 5-byte branch replaces only that jump.
+        spdlog::info("DG hook at RVA {:X} chains behind {}",hook.rva,resolved.owner);
+        hook.continuation=reinterpret_cast<void*>(resolved.callee);
+        return hook.continuation;
+    }
     std::array<std::uint8_t,32> observed{};
-    if (!copy(reinterpret_cast<void*>(image+hook.rva),observed.data(),hook.prefix.size()) ||
-        !std::equal(hook.prefix.begin(),hook.prefix.end(),observed.begin())) return nullptr;
+    if (!copy(reinterpret_cast<void*>(image+hook.rva),observed.data(),hook.prefix.size())) return nullptr;
     auto* storage=static_cast<std::uint8_t*>(F4SE::GetTrampoline().allocate(hook.prefix.size()+14));
     std::memcpy(storage,observed.data(),hook.prefix.size());
     // All stolen instructions were checked in raw disassembly and contain no
@@ -460,7 +471,7 @@ bool initialize() noexcept {
     try {
         image=REL::Module::get().base();
         initialized=guard(0x2abf70,{0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x6c,0x24,0x18}) &&
-            guard(0xce9e3e,{0xe8,0x9d,0xc3,0x16,0x00}) &&
+            (gunPoseCallee=RPS::Runtime::HookChain::resolveCall(image+0xce9e3e,image+0xe561e0).callee)!=0 &&
             guard(0xe561e0,{0x48,0x89,0x5c,0x24,0x18,0x48,0x89,0x6c,0x24,0x20}) &&
             guard(0x00ac90,{0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x6c,0x24,0x18}) &&
             guard(0x044c90,{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10}) &&
