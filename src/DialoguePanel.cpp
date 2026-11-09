@@ -12,7 +12,6 @@ namespace dg {
 // Render-thread state across frames. RPS UI owns the ImGui context; the font
 // installed into it lives as long as the context generation it was added to.
 struct DialoguePanel::Graphics {
-    std::shared_ptr<const std::vector<char>> font;
     std::uint64_t contextGeneration{};
     std::uint32_t scene{},action{};
     SessionId session{};
@@ -42,26 +41,35 @@ void DialoguePanel::describe(rpsui::api::framework::PanelRegistration& registrat
 void RPSUI_CALL DialoguePanel::setup(const rpsui::api::framework::PanelSetup* setup,void* data) noexcept {
     if (!setup || !data || setup->size<sizeof(*setup)) return;
     auto& self=*static_cast<DialoguePanel*>(data);
-    struct ClearCurrentContext {~ClearCurrentContext(){ImGui::SetCurrentContext(nullptr);}} clearContext;
+    struct ClearCurrentContext {~ClearCurrentContext(){ImGui::SetCurrentContext(nullptr);ui::bindTheme(nullptr);}} clearContext;
     try {
         RPSUI_IMGUI_BIND(setup->imgui);
+        ui::bindTheme(setup->theme);
         auto& graphics=*self.graphics_;
-        graphics.font=ui::installFont(36);
+        // Dialogue reads as prose, in the theme's reading face.
+        if (auto* prose=static_cast<ImFont*>(setup->fonts[static_cast<std::size_t>(rpsui::api::framework::FontRole::Prose)]))
+            ImGui::GetIO().FontDefault=prose;
         ui::applyStyle();
         auto& style=ImGui::GetStyle();
+        style.FontSizeBase=ui::textSize(36);
         style.WindowPadding={0,0};style.ItemSpacing={0,4};style.WindowBorderSize=0;
         style.ScrollbarSize=4;style.ScrollbarRounding=0;
-        style.Colors[ImGuiCol_ScrollbarBg]={0,0,0,.35f};
-        style.Colors[ImGuiCol_ScrollbarGrab]={.72f,.72f,.72f,.7f};
+        style.Colors[ImGuiCol_ScrollbarBg]=ui::color(ui::theme().scrim,.45f);
+        style.Colors[ImGuiCol_ScrollbarGrab]=ui::color(ui::theme().textMuted,.7f);
         graphics.contextGeneration=setup->contextGeneration;
     } catch (...) {self.failed_.store(true);}
 }
 void RPSUI_CALL DialoguePanel::draw(const rpsui::api::framework::PanelDrawFrame* frame,void* data) noexcept {
     if (!frame || !data || frame->size<sizeof(*frame)) return;
     auto& self=*static_cast<DialoguePanel*>(data);
-    struct ClearCurrentContext {~ClearCurrentContext(){ImGui::SetCurrentContext(nullptr);}} clearContext;
+    struct ClearCurrentContext {~ClearCurrentContext(){ImGui::SetCurrentContext(nullptr);ui::bindTheme(nullptr);}} clearContext;
     try {
         RPSUI_IMGUI_BIND(frame->imgui);
+        ui::bindTheme(frame->theme);
+        const auto& theme=ui::theme();
+        // A row is a translucent body; under the pointer it inverts to an accent fill.
+        const ImU32 rowIdle=ui::packed(ui::color(theme.background,.6f)), rowHovered=ui::packed(ui::color(theme.accent,.96f));
+        const ImU32 textHovered=ui::packed(ui::color(theme.onAccent));
         const auto value=self.snapshot_.load(std::memory_order_acquire);
         const float opacity=std::clamp(self.opacity_.load(std::memory_order_acquire),0.f,1.f);
         auto& graphics=*self.graphics_;
@@ -88,7 +96,7 @@ void RPSUI_CALL DialoguePanel::draw(const rpsui::api::framework::PanelDrawFrame*
         const bool showSkip=conversation.stage==Stage::Speaking && value->speechKey;
         if (!value->name.empty()) {
             ImGui::SetCursorPosX(8);
-            ImGui::PushFont(nullptr,28);ImGui::PushTextWrapPos(io.DisplaySize.x-(showSkip?130.f:8.f));
+            ImGui::PushFont(nullptr,ui::textSize(28));ImGui::PushTextWrapPos(io.DisplaySize.x-(showSkip?130.f:8.f));
             ImGui::TextUnformatted(value->name.c_str());ImGui::PopTextWrapPos();ImGui::PopFont();
         }
         if (showSkip) {
@@ -100,8 +108,8 @@ void RPSUI_CALL DialoguePanel::draw(const rpsui::api::framework::PanelDrawFrame*
             const bool clicked=ImGui::InvisibleButton("Skip",{114.f,34.f});
             const bool hovered=inside && ImGui::IsItemHovered();
             auto* draw=ImGui::GetWindowDrawList();
-            draw->AddRectFilled(p,{p.x+114.f,p.y+34.f},fade(hovered?IM_COL32(190,190,190,245):IM_COL32(0,0,0,150)));
-            draw->AddText(ImGui::GetFont(),28.f,{p.x+28.f,p.y+1.f},fade(hovered?IM_COL32(42,42,42,255):ui::color(ui::green())),"Skip");
+            draw->AddRectFilled(p,{p.x+114.f,p.y+34.f},fade(hovered?rowHovered:rowIdle));
+            draw->AddText(ImGui::GetFont(),28.f,{p.x+28.f,p.y+1.f},fade(hovered?textHovered:ui::packed(ui::color(theme.text))),"Skip");
             if (clicked && inside && opaque) {
                 std::unique_lock lock(self.commandMutex_,std::try_to_lock);
                 if (lock.owns_lock() && !self.skip_) self.skip_=SkipRequest{conversation.id,conversation.revision,value->speechKey};
@@ -127,8 +135,8 @@ void RPSUI_CALL DialoguePanel::draw(const rpsui::api::framework::PanelDrawFrame*
             const bool clicked=ImGui::InvisibleButton("Response",{width,height});
             const bool hovered=inside && ImGui::IsItemHovered();
             auto* draw=ImGui::GetWindowDrawList();
-            draw->AddRectFilled(position,{position.x+width,position.y+height},fade(hovered?IM_COL32(190,190,190,245):IM_COL32(0,0,0,150)));
-            const ImU32 textColor=fade(hovered?IM_COL32(42,42,42,255):ui::color(option.enabled?ui::green():ui::muted()));
+            draw->AddRectFilled(position,{position.x+width,position.y+height},fade(hovered?rowHovered:rowIdle));
+            const ImU32 textColor=fade(hovered?textHovered:ui::packed(ui::color(option.enabled?theme.text:theme.textDisabled)));
             draw->AddText(ImGui::GetFont(),ImGui::GetFontSize(),{position.x+8,position.y+6},textColor,
                 option.text.c_str(),nullptr,wrap);
             ImGui::EndDisabled();

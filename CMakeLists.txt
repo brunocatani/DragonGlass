@@ -29,6 +29,9 @@ target_link_libraries(DGNative PUBLIC CommonLibF4::CommonLibF4 RPS::Settings spd
 # RPS UI renders the panel; the plugin's Dear ImGui copy only issues calls into
 # the host's context, so it is built with RPS UI's shared configuration and
 # without a renderer backend.
+# RPS UI's support headers: the built-in theme, and the panel frame code
+# previews and tests use.
+get_filename_component(RPS_UI_SUPPORT_DIR "${RPS_UI_INCLUDE_DIR}/../support" ABSOLUTE)
 add_library(DGImGui STATIC "${IMGUI_DIR}/imgui.cpp" "${IMGUI_DIR}/imgui_draw.cpp"
   "${IMGUI_DIR}/imgui_tables.cpp" "${IMGUI_DIR}/imgui_widgets.cpp")
 target_compile_features(DGImGui PUBLIC cxx_std_23)
@@ -36,12 +39,11 @@ target_compile_definitions(DGImGui PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN IMGUI_USE
 target_include_directories(DGImGui PUBLIC src "${IMGUI_DIR}" "${RPS_UI_INCLUDE_DIR}")
 # The desktop preview and render test stand in for RPS UI with its own panel
 # frame code (support/RPS_UI_Framework/ImGuiPanelHost.h) and the DX11 backend.
-get_filename_component(RPS_UI_SUPPORT_DIR "${RPS_UI_INCLUDE_DIR}/../support" ABSOLUTE)
 add_library(DGLocalPanelHost STATIC "${IMGUI_DIR}/backends/imgui_impl_dx11.cpp")
 target_include_directories(DGLocalPanelHost PUBLIC "${IMGUI_DIR}/backends" "${RPS_UI_SUPPORT_DIR}")
 target_link_libraries(DGLocalPanelHost PUBLIC DGImGui d3d11 dxgi d3dcompiler)
 add_library(DGPanel STATIC src/DialoguePanel.cpp src/DialogueStyle.cpp)
-target_include_directories(DGPanel PUBLIC src "${RPS_UI_INCLUDE_DIR}")
+target_include_directories(DGPanel PUBLIC src "${RPS_UI_INCLUDE_DIR}" "${RPS_UI_SUPPORT_DIR}")
 target_compile_features(DGPanel PUBLIC cxx_std_23)
 target_compile_options(DGPanel PRIVATE /MP /utf-8 /W4)
 target_link_libraries(DGPanel PUBLIC DGImGui)

@@ -1,16 +1,17 @@
 #pragma once
+#include <RPS_UI_Framework/Framework.h>
 #include <imgui.h>
-#include <memory>
-#include <vector>
 
 namespace dg::ui {
-// Initialized before panel registration. Render callbacks only read these
-// immutable font bytes; each atlas retains its own shared lifetime.
-void prepareFonts();
-std::shared_ptr<const std::vector<char>> installFont(float pixels);
+// The panel draws with the player's RPS UI theme. bindTheme makes the theme of
+// the running setup or draw callback current on the render thread; theme()
+// gives RPS UI's built-in theme outside a callback.
+void bindTheme(const rpsui::api::framework::Theme* value) noexcept;
+const rpsui::api::framework::Theme& theme() noexcept;
+// The dialogue's layout on top of the theme's style.
 void applyStyle();
-inline ImVec4 green(float alpha=1.f) {return {124/255.f,240/255.f,108/255.f,alpha};}
-inline ImVec4 ink(float alpha=1.f) {return {5/255.f,16/255.f,7/255.f,alpha};}
-inline ImVec4 muted(float alpha=1.f) {return green(.65f*alpha);}
-inline ImU32 color(ImVec4 value) {return ImGui::ColorConvertFloat4ToU32(value);}
+// Text size: the dialogue's design size scaled by the theme's body size.
+float textSize(float designSize) noexcept;
+inline ImVec4 color(const rpsui::api::framework::ThemeColor& value,float alpha=1.f) {return {value.r,value.g,value.b,value.a*alpha};}
+inline ImU32 packed(ImVec4 value) {return ImGui::ColorConvertFloat4ToU32(value);}
 }

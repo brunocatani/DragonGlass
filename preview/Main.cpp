@@ -84,10 +84,11 @@ struct Window {
 };
 struct Gui {
     ImGuiContext* context{};bool win32{},dx11{};
-    std::shared_ptr<const std::vector<char>> font;
     Gui(Window& window){
         try {
-        context=ImGui::CreateContext();font=dg::ui::installFont(22);dg::ui::applyStyle();
+        context=ImGui::CreateContext();
+        {ImFontConfig font;font.SizePixels=22;ImGui::GetIO().Fonts->AddFontDefaultVector(&font);}
+        ImGui::GetIO().IniFilename=nullptr;dg::ui::applyStyle();
         ImGui::GetStyle().WindowBorderSize=0;
         ImGui::GetIO().ConfigInputTrickleEventQueue=false;
         win32=ImGui_ImplWin32_Init(window.handle);dx11=ImGui_ImplDX11_Init(window.device.Get(),window.context.Get());
@@ -157,7 +158,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         struct Arguments {wchar_t** values;~Arguments(){LocalFree(values);}} arguments{args};
         if(count==3 && std::wstring_view(args[1])==L"--verify"){testing=true;output=args[2];}
         else if(count!=1)throw std::runtime_error("Usage: DGDialoguePreview.exe [--verify <output directory>]");
-        ImGui_ImplWin32_EnableDpiAwareness();dg::ui::prepareFonts();Window window(instance,testing);Gui gui(window);
+        ImGui_ImplWin32_EnableDpiAwareness();Window window(instance,testing);Gui gui(window);
         if(testing){verify(window,gui,output);return 0;}
         {
             dg::preview::App app(window.device.Get(),window.context.Get());ShowWindow(window.handle,show);UpdateWindow(window.handle);

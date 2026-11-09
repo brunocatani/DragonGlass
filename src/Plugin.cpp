@@ -56,7 +56,6 @@ void onMessage(F4SE::MessagingInterface::Message* message) noexcept {
             } catch (const std::exception& error) {
                 spdlog::error("Panel settings unavailable; using defaults: {}",error.what());
             }
-            dg::ui::prepareFonts();
             if (dg::startRuntime()) spdlog::info("Dialogue UI registered; waiting for the loaded gameplay session");
             else spdlog::error("Dialogue requires RPS UI Framework with FocusedPanel API 1.0");
             break;

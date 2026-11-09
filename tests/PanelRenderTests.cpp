@@ -11,7 +11,6 @@ void require(bool condition,const char* message) {if(!condition)throw std::runti
 void check(HRESULT result) {require(SUCCEEDED(result),"D3D11 WARP operation failed");}
 }
 int main() try {
-    dg::ui::prepareFonts();
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> context;
     check(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,
         &device,nullptr,&context));
@@ -34,7 +33,7 @@ int main() try {
     dg::DialoguePanel panel;panel.publish(snapshot);
     const auto host=[&](dg::DialoguePanel& value) {
         rpsui::api::framework::PanelRegistration registration;value.describe(registration);
-        return std::make_unique<rpsui::imgui_host::LocalPanelHost>(device.Get(),context.Get(),registration,std::span<const char>{});
+        return std::make_unique<rpsui::imgui_host::LocalPanelHost>(device.Get(),context.Get(),registration);
     };
     const auto panelHost=host(panel);
     const auto render=[&] {

@@ -28,7 +28,7 @@ App::App(ID3D11Device* device,ID3D11DeviceContext* context):device_(device),cont
     auto* previous=ImGui::GetCurrentContext();
     for(std::size_t i=0;i<panels_.size();++i){
         rpsui::api::framework::PanelRegistration registration;panels_[i].describe(registration);
-        hosts_[i]=std::make_unique<rpsui::imgui_host::LocalPanelHost>(device_.Get(),context_.Get(),registration,std::span<const char>{});
+        hosts_[i]=std::make_unique<rpsui::imgui_host::LocalPanelHost>(device_.Get(),context_.Get(),registration);
     }
     ImGui::SetCurrentContext(previous);
 }
