@@ -49,7 +49,7 @@ void onMessage(F4SE::MessagingInterface::Message* message) noexcept {
                     throw std::runtime_error("Documents known folder unavailable");
                 const std::unique_ptr<wchar_t,decltype(&CoTaskMemFree)> owned(known,&CoTaskMemFree);
                 const auto directory=std::filesystem::path(owned.get())/"My Games"/"Fallout4VR"/"Mods_Config"/"DG_dialogue";
-                const auto path=directory/"DG_dialogue.ini";
+                const auto path=directory/"DG_dialogue.toml";
                 const auto settings=dg::loadPanelSettings(path);
                 dg::configurePanel(settings);
                 spdlog::info("Dialogue settings loaded from {}; leave radius={}m",path.string(),settings.leaveDistanceMeters);

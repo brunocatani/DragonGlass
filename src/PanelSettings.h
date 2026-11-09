@@ -14,6 +14,8 @@ struct PanelSettings {
     float leaveDistanceMeters{defaultLeaveDistanceMeters};
     float gazeAngleDegrees{defaultGazeAngleDegrees};
 };
-// Startup-only I/O. Existing files are read without rewriting user settings.
+// Startup-only I/O: DG_dialogue.toml at path through RPS Framework's settings
+// store, created when missing and organized; DG_dialogue.ini beside it is
+// migrated once and deleted. A value outside its range uses its default.
 PanelSettings loadPanelSettings(const std::filesystem::path& path);
 }
