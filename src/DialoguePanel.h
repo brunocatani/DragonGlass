@@ -11,9 +11,10 @@ namespace dg {
 // and physical aspect unchanged while rendering it into a supported texture.
 inline constexpr unsigned panelLayoutWidth=1120, panelLayoutHeight=400;
 inline constexpr unsigned panelPixelWidth=1344, panelPixelHeight=480;
-// One context per registered panel. The game thread owns registration and
-// immutable snapshots; only the render callback touches the graphics state.
-// Destroy only after the framework's safe retirement returns Ok.
+// RPS UI owns the panel's ImGui context and renders it. The game thread owns
+// registration and immutable snapshots; only the setup and draw callbacks
+// touch the render-thread state. Destroy only after the framework's safe
+// retirement returns Ok.
 class DialoguePanel final {
 public:
     DialoguePanel();
@@ -23,7 +24,12 @@ public:
     void publish(std::shared_ptr<const DialogueSnapshot> value) noexcept;
     std::optional<Selection> takeSelection() noexcept;
     std::optional<SkipRequest> takeSkip() noexcept;
-    static void RPSUI_CALL render(const rpsui::api::framework::PanelRenderFrame*,void*) noexcept;
+    static void RPSUI_CALL setup(const rpsui::api::framework::PanelSetup*,void*) noexcept;
+    static void RPSUI_CALL draw(const rpsui::api::framework::PanelDrawFrame*,void*) noexcept;
+    // Fills the drawing part of a registration: sizes, ImGui build, callbacks
+    // and this panel as their user data. The caller sets identity, physical
+    // size, flags and sort order.
+    void describe(rpsui::api::framework::PanelRegistration& registration) noexcept;
     [[nodiscard]] bool failed() const noexcept {return failed_.load();}
     // Game thread sets, render thread reads. Rows accept input only when opaque,
     // so a panel fading in or out can never confirm a response.

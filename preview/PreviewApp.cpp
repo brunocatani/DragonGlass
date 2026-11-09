@@ -25,6 +25,12 @@ App::App(ID3D11Device* device,ID3D11DeviceContext* context):device_(device),cont
         check(device_->CreateRenderTargetView(t.texture.Get(),nullptr,&t.target),"Panel render target creation failed");
         check(device_->CreateShaderResourceView(t.texture.Get(),nullptr,&t.resource),"Panel texture view creation failed");
     }
+    auto* previous=ImGui::GetCurrentContext();
+    for(std::size_t i=0;i<panels_.size();++i){
+        rpsui::api::framework::PanelRegistration registration;panels_[i].describe(registration);
+        hosts_[i]=std::make_unique<rpsui::imgui_host::LocalPanelHost>(device_.Get(),context_.Get(),registration,std::span<const char>{});
+    }
+    ImGui::SetCurrentContext(previous);
 }
 void App::draw(float width,float height){
     auto* host=ImGui::GetCurrentContext();auto& io=ImGui::GetIO();
@@ -100,17 +106,16 @@ void App::draw(float width,float height){
         ImGui::SetCursorScreenPos(rects_[i].min);
         if(published_[i]!=s.snapshot){panels_[i].publish(s.snapshot);published_[i]=s.snapshot;}
         panels_[i].setOpacity(opacity_[i]);
-        rpsui::api::framework::PanelRenderFrame frame;
-        frame.d3dDevice=device_.Get();frame.d3dContext=context_.Get();frame.renderTargetView=targets_[i].target.Get();
-        frame.pixelWidth=panelPixelWidth;frame.pixelHeight=panelPixelHeight;frame.deltaSeconds=dt;frame.frameSequence=++sequence_;
+        rpsui::imgui_host::PanelInput frame;frame.deltaSeconds=dt;
         frame.pointerValid=hover==i;
         frame.pointerPixelX=(mouse.x-rects_[i].min.x)*panelPixelWidth/panelWidth;
         frame.pointerPixelY=(mouse.y-rects_[i].min.y)*panelPixelHeight/panelHeight;
         frame.primaryDown=down && pressPanel_==i && hover==i;
         frame.scrollAxisY=hover==i?scroll/(7*dt):0;
-        frame.pointerHand=left_?rpsui::api::framework::PhysicalHand::Left:rpsui::api::framework::PhysicalHand::Right;
         const float clear[4]{};context_->ClearRenderTargetView(targets_[i].target.Get(),clear);
-        DialoguePanel::render(&frame,&panels_[i]);ImGui::SetCurrentContext(host);
+        hosts_[i]->frame(targets_[i].target.Get(),frame,
+            left_?rpsui::api::framework::PhysicalHand::Left:rpsui::api::framework::PhysicalHand::Right);
+        ImGui::SetCurrentContext(host);
         if(panels_[i].failed())throw std::runtime_error("Shared dialogue panel renderer failed");
         ImGui::Image(reinterpret_cast<ImTextureID>(targets_[i].resource.Get()),{panelWidth,panelHeight});
         if(const auto selection=panels_[i].takeSelection())(void)model_.select(i,*selection);

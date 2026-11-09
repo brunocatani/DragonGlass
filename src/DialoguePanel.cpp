@@ -1,34 +1,22 @@
 #include "DialoguePanel.h"
 #include "DialogueStyle.h"
 #include <imgui.h>
-#include <imgui_impl_dx11.h>
-#include <d3d11.h>
-#include <wrl/client.h>
-#include <cfloat>
+#include <imgui_internal.h>
+#include <RPS_UI_Framework/ImGuiBuild.h>
 #include <cmath>
 #include <algorithm>
-#include <stdexcept>
 #include <utility>
 #include <cstdio>
 
 namespace dg {
+// Render-thread state across frames. RPS UI owns the ImGui context; the font
+// installed into it lives as long as the context generation it was added to.
 struct DialoguePanel::Graphics {
-    ImGuiContext* context{};
-    Microsoft::WRL::ComPtr<ID3D11Device> device;
     std::shared_ptr<const std::vector<char>> font;
-    bool backend{};
+    std::uint64_t contextGeneration{};
     std::uint32_t scene{},action{};
     SessionId session{};
     std::int32_t phase{-1};
-    ~Graphics() {reset();}
-    void reset() noexcept {
-        if (context) {
-            ImGui::SetCurrentContext(context);
-            if (backend) ImGui_ImplDX11_Shutdown();
-            ImGui::DestroyContext(context);
-        }
-        context=nullptr;backend=false;device.Reset();font.reset();scene=0;action=0;phase=-1;session=0;
-    }
 };
 DialoguePanel::DialoguePanel():graphics_(std::make_unique<Graphics>()) {}
 DialoguePanel::~DialoguePanel()=default;
@@ -45,57 +33,54 @@ std::optional<SkipRequest> DialoguePanel::takeSkip() noexcept {
     if (!lock.owns_lock()) return {};
     return std::exchange(skip_,{});
 }
-void RPSUI_CALL DialoguePanel::render(const rpsui::api::framework::PanelRenderFrame* frame,void* data) noexcept {
+void DialoguePanel::describe(rpsui::api::framework::PanelRegistration& registration) noexcept {
+    registration.pixelWidth=panelPixelWidth;registration.pixelHeight=panelPixelHeight;
+    registration.layoutWidth=panelLayoutWidth;registration.layoutHeight=panelLayoutHeight;
+    registration.imgui=RPSUI_IMGUI_BUILD();
+    registration.setupCallback=&DialoguePanel::setup;registration.drawCallback=&DialoguePanel::draw;
+    registration.userData=this;
+}
+void RPSUI_CALL DialoguePanel::setup(const rpsui::api::framework::PanelSetup* setup,void* data) noexcept {
+    if (!setup || !data || setup->size<sizeof(*setup)) return;
+    auto& self=*static_cast<DialoguePanel*>(data);
+    struct ClearCurrentContext {~ClearCurrentContext(){ImGui::SetCurrentContext(nullptr);}} clearContext;
+    try {
+        RPSUI_IMGUI_BIND(setup->imgui);
+        auto& graphics=*self.graphics_;
+        graphics.font=ui::installFont(36);
+        ui::applyStyle();
+        auto& style=ImGui::GetStyle();
+        style.WindowPadding={0,0};style.ItemSpacing={0,4};style.WindowBorderSize=0;
+        style.ScrollbarSize=4;style.ScrollbarRounding=0;
+        style.Colors[ImGuiCol_ScrollbarBg]={0,0,0,.35f};
+        style.Colors[ImGuiCol_ScrollbarGrab]={.72f,.72f,.72f,.7f};
+        graphics.contextGeneration=setup->contextGeneration;
+    } catch (...) {self.failed_.store(true);}
+}
+void RPSUI_CALL DialoguePanel::draw(const rpsui::api::framework::PanelDrawFrame* frame,void* data) noexcept {
     if (!frame || !data || frame->size<sizeof(*frame)) return;
     auto& self=*static_cast<DialoguePanel*>(data);
     struct ClearCurrentContext {~ClearCurrentContext(){ImGui::SetCurrentContext(nullptr);}} clearContext;
     try {
+        RPSUI_IMGUI_BIND(frame->imgui);
         const auto value=self.snapshot_.load(std::memory_order_acquire);
         const float opacity=std::clamp(self.opacity_.load(std::memory_order_acquire),0.f,1.f);
-        if (!value || opacity<=0.f || !frame->d3dDevice || !frame->d3dContext || !frame->renderTargetView) return;
         auto& graphics=*self.graphics_;
-        auto* device=static_cast<ID3D11Device*>(frame->d3dDevice);
-        auto* context=static_cast<ID3D11DeviceContext*>(frame->d3dContext);
-        if (!graphics.context || graphics.device.Get()!=device) {
-            graphics.reset();graphics.context=ImGui::CreateContext();graphics.device=device;
-            if (!graphics.context) throw std::runtime_error("dialogue context allocation failed");
-            ImGui::SetCurrentContext(graphics.context);
-            auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.LogFilename=nullptr;
-            io.ConfigInputTrickleEventQueue=false;
-            graphics.font=ui::installFont(36);
-            ui::applyStyle();
-            auto& style=ImGui::GetStyle();
-            style.WindowPadding={0,0};style.ItemSpacing={0,4};style.WindowBorderSize=0;
-            style.ScrollbarSize=4;style.ScrollbarRounding=0;
-            style.Colors[ImGuiCol_ScrollbarBg]={0,0,0,.35f};
-            style.Colors[ImGuiCol_ScrollbarGrab]={.72f,.72f,.72f,.7f};
-            if (!ImGui_ImplDX11_Init(device,context)) throw std::runtime_error("dialogue DX11 initialization failed");
-            graphics.backend=true;
-        }
-        ImGui::SetCurrentContext(graphics.context);
         auto& io=ImGui::GetIO();
-        if (!frame->pixelWidth || !frame->pixelHeight) return;
-        io.DisplaySize={static_cast<float>(panelLayoutWidth),static_cast<float>(panelLayoutHeight)};
-        io.DisplayFramebufferScale={frame->pixelWidth/io.DisplaySize.x,frame->pixelHeight/io.DisplaySize.y};
-        io.DeltaTime=std::clamp(frame->deltaSeconds,1.f/240.f,0.1f);
+        io.MouseDrawCursor=false;
+        if (!value || opacity<=0.f || graphics.contextGeneration!=frame->contextGeneration) return;
         ImGui::GetStyle().Alpha=opacity;
         const auto fade=[opacity](ImU32 color) {
             const auto alpha=static_cast<ImU32>(((color>>IM_COL32_A_SHIFT)&0xff)*opacity+.5f);
             return (color&~IM_COL32_A_MASK)|(alpha<<IM_COL32_A_SHIFT);
         };
         const bool opaque=opacity>=1.f;
-        const bool inside=frame->pointerValid && frame->pointerPixelX>=0 && frame->pointerPixelY>=0 &&
-            frame->pointerPixelX<frame->pixelWidth && frame->pointerPixelY<frame->pixelHeight;
+        const bool inside=frame->pointerValid && frame->pointerX>=0 && frame->pointerY>=0 &&
+            frame->pointerX<frame->layoutWidth && frame->pointerY<frame->layoutHeight;
         io.MouseDrawCursor=inside;
-        io.AddMousePosEvent(inside?frame->pointerPixelX/io.DisplayFramebufferScale.x:-FLT_MAX,
-            inside?frame->pointerPixelY/io.DisplayFramebufferScale.y:-FLT_MAX);
-        io.AddMouseButtonEvent(0,inside && frame->primaryDown);
         // Apply the selected controller's vertical axis directly to the list
         // below. ImGui's hover-based wheel routing ignores input over the name
         // and other panel areas; panel focus is the intended routing boundary.
-        auto* target=static_cast<ID3D11RenderTargetView*>(frame->renderTargetView);
-        context->OMSetRenderTargets(1,&target,nullptr);
-        ImGui_ImplDX11_NewFrame();ImGui::NewFrame();
         ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize(io.DisplaySize);
         ImGui::Begin("Dialogue",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|
             ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoNav|ImGuiWindowFlags_NoScrollWithMouse|ImGuiWindowFlags_NoBackground);
@@ -124,7 +109,7 @@ void RPSUI_CALL DialoguePanel::render(const rpsui::api::framework::PanelRenderFr
             }
             ImGui::PopID();ImGui::PopID();
         }
-        ImGui::BeginChild("Responses",{0,0},false,ImGuiWindowFlags_NoNav|ImGuiWindowFlags_NoBackground);
+        ImGui::BeginChild("Responses",{0,0},false,ImGuiWindowFlags_NoNav|ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoScrollWithMouse);
         if (graphics.session!=conversation.id || graphics.scene!=conversation.sceneId || graphics.action!=conversation.actionId || graphics.phase!=conversation.phase) {
             ImGui::SetScrollY(0);graphics.session=conversation.id;graphics.scene=conversation.sceneId;graphics.action=conversation.actionId;graphics.phase=conversation.phase;
         } else if (inside && std::isfinite(frame->scrollAxisY)) {
@@ -155,7 +140,7 @@ void RPSUI_CALL DialoguePanel::render(const rpsui::api::framework::PanelRenderFr
             ImGui::PopID();
         }
         ImGui::EndChild();
-        ImGui::End();ImGui::Render();ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        ImGui::End();
     } catch (...) {self.failed_.store(true);}
 }
 }

@@ -1,5 +1,6 @@
 #include "DialoguePanel.h"
 #include "DialogueStyle.h"
+#include <RPS_UI_Framework/ImGuiPanelHost.h>
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <iostream>
@@ -20,9 +21,8 @@ int main() try {
     ComPtr<ID3D11Texture2D> texture;ComPtr<ID3D11RenderTargetView> target;
     check(device->CreateTexture2D(&desc,nullptr,&texture));
     check(device->CreateRenderTargetView(texture.Get(),nullptr,&target));
-    rpsui::api::framework::PanelRenderFrame frame;
-    frame.d3dDevice=device.Get();frame.d3dContext=context.Get();frame.renderTargetView=target.Get();
-    frame.pixelWidth=dg::panelPixelWidth;frame.pixelHeight=dg::panelPixelHeight;frame.deltaSeconds=1.f/60;
+    // RPS UI's own panel frame code stands in for the host.
+    rpsui::imgui_host::PanelInput frame;frame.deltaSeconds=1.f/60;
     auto snapshot=std::make_shared<dg::DialogueSnapshot>();
     snapshot->name="Iris";
     snapshot->conversation={.id=17,.sceneId=21,.actionId=34,.phase=2,.revision=8,.stage=dg::Stage::Waiting};
@@ -31,9 +31,14 @@ int main() try {
     snapshot->choices.push_back({.infoId=52,.nativeOption=1,.text="A speech challenge.",.challenge=2});
     snapshot->choices.push_back({.infoId=53,.nativeOption=2,.text="The final response must remain reachable."});
     dg::DialoguePanel panel;panel.publish(snapshot);
+    const auto host=[&](dg::DialoguePanel& value) {
+        rpsui::api::framework::PanelRegistration registration;value.describe(registration);
+        return std::make_unique<rpsui::imgui_host::LocalPanelHost>(device.Get(),context.Get(),registration,std::span<const char>{});
+    };
+    const auto panelHost=host(panel);
     const auto render=[&] {
         const float blank[4]{};context->ClearRenderTargetView(target.Get(),blank);
-        ++frame.frameSequence;dg::DialoguePanel::render(&frame,&panel);
+        panelHost->frame(target.Get(),frame);
         require(!panel.failed(),"panel renderer failed");
     };
     const auto click=[&](float x,float y) {
@@ -100,7 +105,7 @@ int main() try {
     context->Unmap(readback.Get(),0);
     require(lightPixels>1000,"panel text was not rendered");
     // A retired panel's context must not corrupt another panel's renderer.
-    {dg::DialoguePanel retired;retired.publish(snapshot);dg::DialoguePanel::render(&frame,&retired);}
+    {dg::DialoguePanel retired;retired.publish(snapshot);host(retired)->frame(target.Get(),frame);}
     render();
     std::cout<<"DX11 panel rendering, choice identity, off-panel gating, suspension and retirement passed\n";
     return 0;

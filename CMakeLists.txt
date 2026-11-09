@@ -26,12 +26,20 @@ target_compile_definitions(DGNative PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(DGNative PRIVATE /MP /utf-8 /W4 /wd4715)
 target_precompile_headers(DGNative PRIVATE src/PCH.h)
 target_link_libraries(DGNative PUBLIC CommonLibF4::CommonLibF4 RPS::Settings spdlog::spdlog shell32 version bcrypt)
+# RPS UI renders the panel; the plugin's Dear ImGui copy only issues calls into
+# the host's context, so it is built with RPS UI's shared configuration and
+# without a renderer backend.
 add_library(DGImGui STATIC "${IMGUI_DIR}/imgui.cpp" "${IMGUI_DIR}/imgui_draw.cpp"
-  "${IMGUI_DIR}/imgui_tables.cpp" "${IMGUI_DIR}/imgui_widgets.cpp" "${IMGUI_DIR}/backends/imgui_impl_dx11.cpp")
+  "${IMGUI_DIR}/imgui_tables.cpp" "${IMGUI_DIR}/imgui_widgets.cpp")
 target_compile_features(DGImGui PUBLIC cxx_std_23)
 target_compile_definitions(DGImGui PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN IMGUI_USER_CONFIG="ImGuiConfig.h")
-target_include_directories(DGImGui PUBLIC src "${IMGUI_DIR}" "${IMGUI_DIR}/backends")
-target_link_libraries(DGImGui PUBLIC d3d11 dxgi d3dcompiler)
+target_include_directories(DGImGui PUBLIC src "${IMGUI_DIR}" "${RPS_UI_INCLUDE_DIR}")
+# The desktop preview and render test stand in for RPS UI with its own panel
+# frame code (support/RPS_UI_Framework/ImGuiPanelHost.h) and the DX11 backend.
+get_filename_component(RPS_UI_SUPPORT_DIR "${RPS_UI_INCLUDE_DIR}/../support" ABSOLUTE)
+add_library(DGLocalPanelHost STATIC "${IMGUI_DIR}/backends/imgui_impl_dx11.cpp")
+target_include_directories(DGLocalPanelHost PUBLIC "${IMGUI_DIR}/backends" "${RPS_UI_SUPPORT_DIR}")
+target_link_libraries(DGLocalPanelHost PUBLIC DGImGui d3d11 dxgi d3dcompiler)
 add_library(DGPanel STATIC src/DialoguePanel.cpp src/DialogueStyle.cpp)
 target_include_directories(DGPanel PUBLIC src "${RPS_UI_INCLUDE_DIR}")
 target_compile_features(DGPanel PUBLIC cxx_std_23)
@@ -86,13 +94,13 @@ add_executable(DGPanelRenderTests tests/PanelRenderTests.cpp)
 target_include_directories(DGPanelRenderTests PRIVATE src "${RPS_UI_INCLUDE_DIR}")
 target_compile_features(DGPanelRenderTests PRIVATE cxx_std_23)
 target_compile_options(DGPanelRenderTests PRIVATE /MP /utf-8 /W4 /wd4715)
-target_link_libraries(DGPanelRenderTests PRIVATE DGPanel)
+target_link_libraries(DGPanelRenderTests PRIVATE DGPanel DGLocalPanelHost)
 add_test(NAME DGDialogue.PanelRender COMMAND DGPanelRenderTests)
 add_executable(DGDialoguePreview WIN32 preview/Main.cpp preview/PreviewApp.cpp preview/PreviewModel.cpp
   preview/Capture.cpp "${IMGUI_DIR}/backends/imgui_impl_win32.cpp")
 target_compile_definitions(DGDialoguePreview PRIVATE UNICODE _UNICODE)
 target_compile_options(DGDialoguePreview PRIVATE /MP /utf-8 /W4)
-target_link_libraries(DGDialoguePreview PRIVATE DGPanel shell32 windowscodecs ole32)
+target_link_libraries(DGDialoguePreview PRIVATE DGPanel DGLocalPanelHost shell32 windowscodecs ole32)
 add_custom_command(TARGET DGDialoguePreview POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:DGDialoguePreview>" "${PROJECT_SOURCE_DIR}/DGDialoguePreview.exe")
 add_test(NAME DGDialogue.DesktopPreview COMMAND DGDialoguePreview --verify "${PROJECT_SOURCE_DIR}/local/preview-check")

@@ -4,6 +4,8 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <imgui.h>
+#include <RPS_UI_Framework/ImGuiPanelHost.h>
+#include <memory>
 
 namespace dg::preview {
 enum Command : unsigned {ViewIris=101,ViewRowan,ViewBoth,ShowControls,RightHand,LeftHand,
@@ -33,6 +35,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     std::array<Target,2> targets_;
     std::array<DialoguePanel,2> panels_;
+    // RPS UI's own panel frame code stands in for the host, one per panel.
+    std::array<std::unique_ptr<rpsui::imgui_host::LocalPanelHost>,2> hosts_;
     std::array<std::shared_ptr<const DialogueSnapshot>,2> published_;
     std::array<Rect,2> rects_;
     std::array<float,2> opacity_{};
@@ -40,7 +44,6 @@ private:
     bool left_{},down_{},controls_{};
     int display_{0},pressPanel_{-1},lastHover_{-1};
     float wheelDebt_{};
-    std::uint64_t sequence_{};
 };
 void check(HRESULT result,const char* operation);
 }

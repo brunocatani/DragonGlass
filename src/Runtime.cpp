@@ -170,12 +170,12 @@ Entry* adopt(const native::Observation& observed) {
     rpsui::api::framework::PanelRegistration registration;
     std::snprintf(registration.panelId,sizeof(registration.panelId),"DGDialogue_%llu",value->conversation.id);
     std::snprintf(registration.displayName,sizeof(registration.displayName),"Dialogue %08X",observed.identity.actorId);
-    registration.pixelWidth=panelPixelWidth;registration.pixelHeight=panelPixelHeight;
+    value->view->describe(registration);
     registration.defaultPhysicalWidth=s.panelSettings.widthMeters*unitsPerMeter;
     registration.minimumPhysicalWidth=registration.maximumPhysicalWidth=registration.defaultPhysicalWidth;
     registration.flags=static_cast<unsigned>(rpsui::api::framework::PanelFlag::Transparent)|
         static_cast<unsigned>(rpsui::api::framework::PanelFlag::FixedSize);
-    registration.sortOrder=100;registration.renderCallback=&DialoguePanel::render;registration.userData=value->view.get();
+    registration.sortOrder=100;
     const auto result=s.focusedApi->registerPanel(s.owner,&registration,&value->panel);
     if (result!=rpsui::api::Result::Ok) {
         spdlog::error("Dialogue panel registration failed: {}",static_cast<unsigned>(result));return nullptr;

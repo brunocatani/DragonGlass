@@ -19,6 +19,12 @@ void endHostFrame() noexcept {}
 namespace rpsui::render::SceneDepthCapture {
 void SetCaptureRequested(bool) noexcept {}
 }
+// The real registry checks each panel's Dear ImGui build; this test draws nothing.
+namespace rpsui::render::panel_imgui {
+api::framework::ImGuiBuild hostBuild() noexcept {api::framework::ImGuiBuild build;build.versionNum=1;return build;}
+bool buildMatches(const api::framework::ImGuiBuild& build) noexcept {return build.versionNum==1;}
+void retire(std::uint64_t) noexcept {}
+}
 namespace REL {
 bool testRunning{};
 Module::Module() {}
@@ -58,7 +64,14 @@ DialoguePanel::~DialoguePanel()=default;
 void DialoguePanel::publish(std::shared_ptr<const DialogueSnapshot> value) noexcept {snapshot_.store(std::move(value));}
 std::optional<Selection> DialoguePanel::takeSelection() noexcept {return std::exchange(selection_,{});}
 std::optional<SkipRequest> DialoguePanel::takeSkip() noexcept {return std::exchange(skip_,{});}
-void RPSUI_CALL DialoguePanel::render(const rpsui::api::framework::PanelRenderFrame*,void* context) noexcept {
+void DialoguePanel::describe(rpsui::api::framework::PanelRegistration& registration) noexcept {
+    registration.pixelWidth=panelPixelWidth;registration.pixelHeight=panelPixelHeight;
+    registration.layoutWidth=panelLayoutWidth;registration.layoutHeight=panelLayoutHeight;
+    registration.imgui=rpsui::render::panel_imgui::hostBuild();
+    registration.drawCallback=&DialoguePanel::draw;registration.userData=this;
+}
+void RPSUI_CALL DialoguePanel::setup(const rpsui::api::framework::PanelSetup*,void*) noexcept {}
+void RPSUI_CALL DialoguePanel::draw(const rpsui::api::framework::PanelDrawFrame*,void* context) noexcept {
     static_cast<DialoguePanel*>(context)->selection_=std::exchange(fixture::clicked,{});
     static_cast<DialoguePanel*>(context)->skip_=std::exchange(fixture::skipClicked,{});
 }
@@ -197,7 +210,7 @@ int main() try {
     s.api=&api;s.focusedApi=&focusedApi;s.cooperation=&cooperation;s.owner=owner.ownerToken;s.loaded=true;
     framework::PanelRegistration rejected;strcpy_s(rejected.panelId,"old-400px");strcpy_s(rejected.displayName,"Rejected old texture");
     rejected.pixelWidth=1120;rejected.pixelHeight=400;rejected.flags=static_cast<unsigned>(framework::PanelFlag::FixedSize);
-    rejected.renderCallback=&DialoguePanel::render;std::uint64_t rejectedHandle{};
+    rejected.drawCallback=&DialoguePanel::draw;rejected.imgui=rpsui::render::panel_imgui::hostBuild();std::uint64_t rejectedHandle{};
     require(rpsui::FrameworkRuntime::get().registerFocusedPanel(s.owner,rejected,rejectedHandle)==Result::InvalidArgument,
         "reported 400px rejection was not reproduced against the real RPS registry");
     fixture::scenes[201]={.observation={{101,201,301,3},Stage::Waiting,{0,140,0},{0,0,0}}};
@@ -343,7 +356,7 @@ int main() try {
     auto* speaking=dg::sceneEntry(209);fixture::focus=speaking->panel;step();
     fixture::scenes[209].observation.stage=Stage::Speaking;fixture::scenes[209].observation.speechKey=9001;step();
     const auto requestSkip=[&](SkipRequest request) {
-        fixture::skipClicked=request;DialoguePanel::render(nullptr,fixture::panels[speaking->panel].context);step();
+        fixture::skipClicked=request;DialoguePanel::draw(nullptr,fixture::panels[speaking->panel].context);step();
     };
     const SkipRequest valid{speaking->conversation.id,speaking->conversation.revision,9001};
     auto stale=valid;--stale.revision;requestSkip(stale);

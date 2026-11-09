@@ -51,6 +51,6 @@ void applyStyle() {
     c[ImGuiCol_CheckMark]=green();c[ImGuiCol_SliderGrab]=green(.6f);c[ImGuiCol_SliderGrabActive]=green();
     c[ImGuiCol_Separator]=green(.33f);c[ImGuiCol_ScrollbarBg]=ink();
     c[ImGuiCol_ScrollbarGrab]=green(.4f);c[ImGuiCol_ScrollbarGrabHovered]=green(.75f);c[ImGuiCol_ScrollbarGrabActive]=green();
-    c[ImGuiCol_TextSelectedBg]=green(.2f);c[ImGuiCol_NavHighlight]=green();
+    c[ImGuiCol_TextSelectedBg]=green(.2f);c[ImGuiCol_NavCursor]=green();
 }
 }
