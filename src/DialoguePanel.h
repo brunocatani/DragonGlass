@@ -7,8 +7,8 @@
 #include <optional>
 
 namespace dg {
-// RPS accepts textures at least 640 x 480. Keep the approved logical layout
-// and physical aspect unchanged while rendering it into a supported texture.
+// The panel's layout and shape. RPS UI picks the texture's resolution in the
+// game; the desktop preview and tests render the layout at 1.2 pixels a unit.
 inline constexpr unsigned panelLayoutWidth=1120, panelLayoutHeight=400;
 inline constexpr unsigned panelPixelWidth=1344, panelPixelHeight=480;
 // RPS UI owns the panel's ImGui context and renders it. The game thread owns

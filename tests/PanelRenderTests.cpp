@@ -23,6 +23,7 @@ int main() try {
     check(device->CreateRenderTargetView(texture.Get(),nullptr,&target));
     // RPS UI's own panel frame code stands in for the host.
     rpsui::imgui_host::PanelInput frame;frame.deltaSeconds=1.f/60;
+    frame.pixelWidth=dg::panelPixelWidth;frame.pixelHeight=dg::panelPixelHeight;
     auto snapshot=std::make_shared<dg::DialogueSnapshot>();
     snapshot->name="Iris";
     snapshot->conversation={.id=17,.sceneId=21,.actionId=34,.phase=2,.revision=8,.stage=dg::Stage::Waiting};
@@ -42,8 +43,7 @@ int main() try {
         require(!panel.failed(),"panel renderer failed");
     };
     const auto click=[&](float x,float y) {
-        frame.pointerValid=1;frame.pointerPixelX=x*dg::panelPixelWidth/dg::panelLayoutWidth;
-        frame.pointerPixelY=y*dg::panelPixelHeight/dg::panelLayoutHeight;
+        frame.pointerValid=1;frame.pointerX=x;frame.pointerY=y;
         frame.primaryDown=0;render();frame.primaryDown=1;render();frame.primaryDown=0;render();
     };
     render();render();click(300,55);
@@ -56,10 +56,10 @@ int main() try {
     suspended->conversation.stage=dg::Stage::Suspended;panel.publish(suspended);click(300,55);
     require(!panel.takeSelection(),"suspended panel accepted selection");
     panel.publish(snapshot);frame.pointerValid=1;
-    frame.pointerPixelX=400.f*dg::panelPixelWidth/dg::panelLayoutWidth;
+    frame.pointerX=400.f;
     // The list must scroll even when pointing at the NPC name, outside the
     // child window that ImGui's ordinary wheel-hover routing would target.
-    frame.pointerPixelY=15.f*dg::panelPixelHeight/dg::panelLayoutHeight;
+    frame.pointerY=15.f;
     frame.scrollAxisY=-1;
     for(unsigned i=0;i<100;++i)render();
     frame.scrollAxisY=0;
@@ -70,7 +70,7 @@ int main() try {
         finalReachable=option && option->option==3;
     }
     require(finalReachable,"long text made the final response unreachable after scrolling");
-    frame.pointerPixelY=15.f*dg::panelPixelHeight/dg::panelLayoutHeight;frame.scrollAxisY=1;
+    frame.pointerY=15.f;frame.scrollAxisY=1;
     for(unsigned i=0;i<100;++i)render();
     frame.pointerValid=0;frame.scrollAxisY=-1;
     for(unsigned i=0;i<100;++i)render();

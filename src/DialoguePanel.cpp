@@ -34,7 +34,6 @@ std::optional<SkipRequest> DialoguePanel::takeSkip() noexcept {
     return std::exchange(skip_,{});
 }
 void DialoguePanel::describe(rpsui::api::framework::PanelRegistration& registration) noexcept {
-    registration.pixelWidth=panelPixelWidth;registration.pixelHeight=panelPixelHeight;
     registration.layoutWidth=panelLayoutWidth;registration.layoutHeight=panelLayoutHeight;
     registration.imgui=RPSUI_IMGUI_BUILD();
     registration.setupCallback=&DialoguePanel::setup;registration.drawCallback=&DialoguePanel::draw;

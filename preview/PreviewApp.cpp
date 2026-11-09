@@ -107,9 +107,10 @@ void App::draw(float width,float height){
         if(published_[i]!=s.snapshot){panels_[i].publish(s.snapshot);published_[i]=s.snapshot;}
         panels_[i].setOpacity(opacity_[i]);
         rpsui::imgui_host::PanelInput frame;frame.deltaSeconds=dt;
+        frame.pixelWidth=panelPixelWidth;frame.pixelHeight=panelPixelHeight;
         frame.pointerValid=hover==i;
-        frame.pointerPixelX=(mouse.x-rects_[i].min.x)*panelPixelWidth/panelWidth;
-        frame.pointerPixelY=(mouse.y-rects_[i].min.y)*panelPixelHeight/panelHeight;
+        frame.pointerX=(mouse.x-rects_[i].min.x)*panelLayoutWidth/panelWidth;
+        frame.pointerY=(mouse.y-rects_[i].min.y)*panelLayoutHeight/panelHeight;
         frame.primaryDown=down && pressPanel_==i && hover==i;
         frame.scrollAxisY=hover==i?scroll/(7*dt):0;
         const float clear[4]{};context_->ClearRenderTargetView(targets_[i].target.Get(),clear);

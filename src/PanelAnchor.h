@@ -29,7 +29,7 @@ public:
         pose_.front[0]=x*std::cos(pitch);pose_.front[1]=y*std::cos(pitch);pose_.front[2]=std::sin(pitch);
         pose_.up[0]=-x*std::sin(pitch);pose_.up[1]=-y*std::sin(pitch);pose_.up[2]=std::cos(pitch);
         pose_.physicalWidth=settings.widthMeters*unitsPerMeter;
-        pose_.physicalHeight=pose_.physicalWidth*panelPixelHeight/panelPixelWidth;
+        pose_.physicalHeight=pose_.physicalWidth*panelLayoutHeight/panelLayoutWidth;
         ready_=true;return true;
     }
     bool ready() const noexcept {return ready_;}

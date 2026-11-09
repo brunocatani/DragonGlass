@@ -65,7 +65,6 @@ void DialoguePanel::publish(std::shared_ptr<const DialogueSnapshot> value) noexc
 std::optional<Selection> DialoguePanel::takeSelection() noexcept {return std::exchange(selection_,{});}
 std::optional<SkipRequest> DialoguePanel::takeSkip() noexcept {return std::exchange(skip_,{});}
 void DialoguePanel::describe(rpsui::api::framework::PanelRegistration& registration) noexcept {
-    registration.pixelWidth=panelPixelWidth;registration.pixelHeight=panelPixelHeight;
     registration.layoutWidth=panelLayoutWidth;registration.layoutHeight=panelLayoutHeight;
     registration.imgui=rpsui::render::panel_imgui::hostBuild();
     registration.drawCallback=&DialoguePanel::draw;registration.userData=this;
@@ -208,11 +207,9 @@ int main() try {
     framework::ConsumerHandle owner;
     require(rpsui::FrameworkRuntime::get().registerConsumer(consumer,owner)==Result::Ok,"real framework consumer rejected");
     s.api=&api;s.focusedApi=&focusedApi;s.cooperation=&cooperation;s.owner=owner.ownerToken;s.loaded=true;
-    framework::PanelRegistration rejected;strcpy_s(rejected.panelId,"old-400px");strcpy_s(rejected.displayName,"Rejected old texture");
-    rejected.pixelWidth=1120;rejected.pixelHeight=400;rejected.flags=static_cast<unsigned>(framework::PanelFlag::FixedSize);
-    rejected.drawCallback=&DialoguePanel::draw;rejected.imgui=rpsui::render::panel_imgui::hostBuild();std::uint64_t rejectedHandle{};
-    require(rpsui::FrameworkRuntime::get().registerFocusedPanel(s.owner,rejected,rejectedHandle)==Result::InvalidArgument,
-        "reported 400px rejection was not reproduced against the real RPS registry");
+    framework::PanelRegistration rejected;strcpy_s(rejected.displayName,"Scroll contract");
+    rejected.flags=static_cast<unsigned>(framework::PanelFlag::FixedSize);
+    rejected.drawCallback=&DialoguePanel::draw;rejected.imgui=rpsui::render::panel_imgui::hostBuild();
     fixture::scenes[201]={.observation={{101,201,301,3},Stage::Waiting,{0,140,0},{0,0,0}}};
     fixture::scenes[202]={.observation={{102,202,302,7},Stage::Waiting,{20,140,0},{0,0,0}},.parked=true};
     fixture::current=0;fixture::pendingScene=201;
@@ -416,7 +413,7 @@ int main() try {
     // Exercise RPS's real hand selection, wheel publication, and capture calls.
     dg::beginLoad();fixture::current=0;step();
     auto& host=rpsui::FrameworkRuntime::get();host.setRendererReady(true);
-    rejected.pixelWidth=panelPixelWidth;rejected.pixelHeight=panelPixelHeight;
+    rejected.layoutWidth=panelLayoutWidth;rejected.layoutHeight=panelLayoutHeight;
     strcpy_s(rejected.panelId,"scroll-contract");std::uint64_t scrollPanel{};
     require(host.registerFocusedPanel(s.owner,rejected,scrollPanel)==Result::Ok,"scroll fixture rejected");
     framework::PanelPresentation scrollPose;scrollPose.sequence=1;scrollPose.open=1;scrollPose.pose.physicalHeight=scrollPose.pose.physicalWidth*400.f/1120.f;
