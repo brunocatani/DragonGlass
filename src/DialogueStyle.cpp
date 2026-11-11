@@ -12,7 +12,7 @@ const rpsui::api::framework::Theme*& bound() {
 }
 void bindTheme(const rpsui::api::framework::Theme* value) noexcept {bound()=value;}
 const rpsui::api::framework::Theme& theme() noexcept {
-    static const auto builtIn=rpsui::theme_defaults::robco();
+    static const auto builtIn=rpsui::theme_defaults::defaultTheme();
     return bound() ? *bound() : builtIn;
 }
 // The theme's body size is 20 in RobCo; the dialogue was designed larger.
