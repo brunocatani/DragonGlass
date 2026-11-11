@@ -1,5 +1,6 @@
 #pragma once
 #include "DialogueModel.h"
+#include "PanelSettings.h"
 #include <RPS_UI_Framework/Framework.h>
 #include <atomic>
 #include <memory>
@@ -34,6 +35,10 @@ public:
     // Game thread sets, render thread reads. Rows accept input only when opaque,
     // so a panel fading in or out can never confirm a response.
     void setOpacity(float value) noexcept {opacity_.store(value,std::memory_order_release);}
+    // Game thread sets, render thread reads. The choice gaze control highlights, or -1;
+    // the pointer's hover replaces it while the pointer is on the panel.
+    void setHighlight(int index) noexcept {highlight_.store(index,std::memory_order_release);}
+    void setStyle(PanelStyle value) noexcept {style_.store(value,std::memory_order_release);}
 private:
     struct Graphics;
     std::unique_ptr<Graphics> graphics_;
@@ -43,5 +48,7 @@ private:
     std::optional<SkipRequest> skip_;
     std::atomic_bool failed_{};
     std::atomic<float> opacity_{1.f};
+    std::atomic<int> highlight_{-1};
+    std::atomic<PanelStyle> style_{PanelStyle::PipBoy};
 };
 }

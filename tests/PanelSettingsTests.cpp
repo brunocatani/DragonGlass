@@ -15,15 +15,15 @@ int main(int argc,char** argv) try {
     const auto path=directory/"DG_dialogue.toml";
     const auto defaults=dg::loadPanelSettings(path);
     require(defaults.pitchDegrees==10.f && defaults.sideOffsetMeters==1.f && defaults.widthMeters==1.14f &&
-        defaults.leaveDistanceMeters==3.f && defaults.gazeAngleDegrees==20.f,"initial settings incorrect");
+        defaults.leaveDistanceMeters==3.f && defaults.gazeAngleDegrees==20.f && defaults.style==dg::PanelStyle::PipBoy,"initial settings incorrect");
     require(contents(path).find("LeaveDistanceMeters = 3.0")!=std::string::npos &&
         contents(path).find("GazeAngleDegrees = 20.0")!=std::string::npos,"new file omitted the conversation options");
 
-    write(path,"[Panel]\n# my note\nYawOffsetDegrees = -24.5\nPitchDegrees = 12\nSideOffsetMeters = -0.8\nWidthMeters = 1.6\n"
+    write(path,"[Panel]\nStyle = 2\n# my note\nYawOffsetDegrees = -24.5\nPitchDegrees = 12\nSideOffsetMeters = -0.8\nWidthMeters = 1.6\n"
         "HeightOffsetMeters = 'tall'\nForwardOffsetMeters = 100.0\nUnknown = 1\n[Dialogue]\nLeaveDistanceMeters = 4.5\nGazeAngleDegrees = 35.0\n");
     const auto settings=dg::loadPanelSettings(path);
     require(settings.yawOffsetDegrees==-24.5f && settings.pitchDegrees==12.f && settings.sideOffsetMeters==-.8f && settings.widthMeters==1.6f &&
-        settings.leaveDistanceMeters==4.5f && settings.gazeAngleDegrees==35.f,"valid values not applied");
+        settings.leaveDistanceMeters==4.5f && settings.gazeAngleDegrees==35.f && settings.style==dg::PanelStyle::Minimal,"valid values not applied");
     require(settings.heightOffsetMeters==1.57f && settings.forwardOffsetMeters==0,"invalid geometry did not use bounded defaults");
     require(contents(path).find("# my note\nYawOffsetDegrees = -24.5")!=std::string::npos,"a player note was lost");
 

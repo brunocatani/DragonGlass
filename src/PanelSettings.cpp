@@ -65,6 +65,10 @@ PanelSettings loadPanelSettings(const std::filesystem::path& path) {
         key.oldDefault=oldDefaults.emplace_back(canonical(value));
         legacy.push_back(key);
     }
+    definitions.push_back({"Panel","Style","03. Panel Look",
+        "1 = Pip-Boy: rounded rows in the RPS UI theme's colours, the NPC's line above your choices.\n"
+        "2 = Minimal: flat translucent rows with a solid highlight, nothing else.",
+        settings::Group::Player,settings::ValueType::Integer,"1"});
     settings::Store store({directory,"DG Dialogue",path.filename().string(),{},
         "## DG_dialogue.toml - DG Dialogue settings\n"
         "## Restart the game after editing. Offsets and width are in game-world meters; angles are in degrees.\n"
@@ -87,6 +91,9 @@ PanelSettings loadPanelSettings(const std::filesystem::path& path) {
         }
         result.*option.value=parsed;
     }
+    const auto& style=store.find("Panel","Style")->value;
+    if (style=="1" || style=="2") result.style=static_cast<PanelStyle>(style[0]-'0');
+    else spdlog::warn("Invalid Panel.Style={}; using 1 (Pip-Boy)",style);
     return result;
 }
 }

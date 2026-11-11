@@ -2,6 +2,8 @@
 #include "Runtime.cpp"
 #include "DialogueEntry.h"
 #include "FrameworkRuntime.h"
+#include "Haptics.h"
+#include "UiSettings.h"
 #include <iostream>
 #include <map>
 
@@ -18,6 +20,17 @@ void endHostFrame() noexcept {}
 }
 namespace rpsui::render::SceneDepthCapture {
 void SetCaptureRequested(bool) noexcept {}
+}
+// Controller pulses and RPS_UI.toml are services beside the registry; this test needs
+// neither, so pulses are dropped and the settings are their defaults.
+namespace rpsui::haptics {
+void request(api::framework::PhysicalHand,float) noexcept {}
+}
+namespace rpsui::settings {
+std::shared_ptr<const Snapshot> current() noexcept {
+    static const auto value=std::make_shared<const Snapshot>();
+    return value;
+}
 }
 // The real registry checks each panel's Dear ImGui build; this test draws nothing.
 namespace rpsui::render::panel_imgui {

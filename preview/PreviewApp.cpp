@@ -10,6 +10,8 @@ void App::command(unsigned value){
     if(value>=ViewIris && value<=ViewBoth)display(int(value-ViewIris));
     else if(value==ShowControls)toggleControls();
     else if(value==RightHand)left_=false;else if(value==LeftHand)left_=true;
+    else if(value==StylePipBoy)style(PanelStyle::PipBoy);else if(value==StyleMinimal)style(PanelStyle::Minimal);
+    else if(value==GazeControl)gazeControl(!gaze_);
     else if(value==FinishReply)model_.finishReply();else if(value==Reset)model_.reset();
     constexpr float distances[]{2.f,2.9f,3.f,3.1f};
     if(value>=IrisNear && value<=IrisOutside)model_.distance(0,distances[value-IrisNear]);
@@ -54,6 +56,11 @@ void App::draw(float width,float height){
     if(ImGui::RadioButton("Iris",model_.looked()==0))model_.look(0);
     ImGui::SameLine();if(ImGui::RadioButton("Rowan",model_.looked()==1))model_.look(1);
     ImGui::SameLine();if(ImGui::RadioButton("Away",model_.looked()<0))model_.look(-1);
+    ImGui::Dummy({0,20});ImGui::TextDisabled("STYLE");
+    if(ImGui::RadioButton("Pip-Boy",style_==PanelStyle::PipBoy))style(PanelStyle::PipBoy);
+    ImGui::SameLine();if(ImGui::RadioButton("Minimal",style_==PanelStyle::Minimal))style(PanelStyle::Minimal);
+    ImGui::Dummy({0,20});{bool gaze=gaze_;if(ImGui::Checkbox("Gaze control",&gaze))gazeControl(gaze);}
+    ImGui::TextDisabled("UP/DOWN stick, ENTER trigger");ImGui::TextDisabled("BACKSPACE grip (end)");
     ImGui::Dummy({0,20});ImGui::TextDisabled("POINTER HAND");
     if(ImGui::RadioButton("Right",!left_))left_=false;
     ImGui::SameLine();if(ImGui::RadioButton("Left",left_))left_=true;
@@ -96,7 +103,27 @@ void App::draw(float width,float height){
     if(down && hover!=pressPanel_)pressPanel_=-1;
     if(hover!=lastHover_)wheelDebt_=0;
     if(hover>=0)wheelDebt_=std::clamp(wheelDebt_+wheel,-4.f,4.f);
-    model_.focus(hover);
+    // Looking at the panel focuses it as the pointer does; the pointer wins while on it.
+    const int gazed=gaze_ && hover<0 && model_.looked()>=0 && opacity_[model_.looked()]>=1.f?model_.looked():-1;
+    model_.focus(hover>=0?hover:gazed);
+    if(gazed<0)navigator_.reset();
+    else if(const auto& session=model_.session(gazed);session.open && !session.leaving){
+        const auto& snapshot=*session.snapshot;
+        if(highlightRevision_[gazed]!=snapshot.conversation.revision){
+            highlightRevision_[gazed]=snapshot.conversation.revision;highlight_[gazed]=firstEnabled(snapshot.choices);
+        }
+        const bool up=ImGui::IsKeyDown(ImGuiKey_UpArrow),downKey=ImGui::IsKeyDown(ImGuiKey_DownArrow);
+        const auto command=navigator_.update({up?1.f:downKey?-1.f:0.f,ImGui::IsKeyDown(ImGuiKey_Enter),
+            ImGui::IsKeyDown(ImGuiKey_Backspace)},ImGui::GetTime());
+        if(command.step)highlight_[gazed]=moveHighlight(snapshot.choices,highlight_[gazed],command.step);
+        const auto& conversation=snapshot.conversation;
+        if(command.dismiss)model_.dismiss(gazed);
+        else if(command.confirm){
+            if(conversation.stage==Stage::Speaking)(void)model_.skip(gazed,{conversation.id,conversation.revision,snapshot.speechKey});
+            else if(highlight_[gazed]>=0)(void)model_.select(gazed,{conversation.id,conversation.revision,static_cast<std::uint32_t>(highlight_[gazed])});
+        }
+    }
+    for(int i=0;i<2;++i)panels_[i].setHighlight(i==gazed?highlight_[i]:-1);
     const float scroll=std::clamp(wheelDebt_,-7*dt,7*dt);wheelDebt_-=scroll;
     for(int i=0;i<2;++i){
         const auto& s=model_.session(i);

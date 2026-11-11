@@ -2,6 +2,7 @@
 #include "Runtime.h"
 #include "DialoguePanel.h"
 #include "DialogueRange.h"
+#include "GazeControl.h"
 #include "PanelAnchor.h"
 #include "NativeDialogue.h"
 #include <RPS_UI_Framework/Client.h>
@@ -27,6 +28,10 @@ struct Entry {
     std::shared_ptr<DialogueSnapshot> snapshot;
     PanelAnchor anchor;
     std::uint64_t lastSkippedSpeech{};
+    // Gaze control: the highlighted choice, kept per choice list (revision).
+    int highlight{-1};
+    std::uint64_t highlightRevision{};
+    bool gazed{};
     // Presentation: shown follows gaze or the cursor; opacity fades toward it.
     // A new entry starts shown so RPS validates its pose before native ownership.
     float opacity{};
@@ -52,6 +57,8 @@ struct State {
     std::size_t attemptCursor{},attemptCheckCursor{};
     GazeSweep sweep;
     GazeDwell dwell;
+    GazeNavigator navigator;
+    bool gazeCapture{};
     std::optional<HeadPose> head;
     bool headAvailable{true};
     double lastSeconds{};
@@ -161,6 +168,7 @@ Entry* adopt(const native::Observation& observed) {
         .sceneId=observed.identity.sceneId,.actionId=observed.identity.actionId,
         .phase=observed.identity.phase,.stage=observed.stage};
     value->view=std::make_unique<DialoguePanel>();
+    value->view->setStyle(s.panelSettings.style);
     // A quest may replace SCEN while the same NPC exchange is still open.
     // Preserve its established placement across that native handoff.
     for (const auto& previous:s.entries) if (!previous->closing && previous->identity.actorId==observed.identity.actorId) {
@@ -206,6 +214,70 @@ bool looked(const Entry& value,const native::Observation& observation) {
     if (angleToNpc(*s.head,observation.npcPosition,unitsPerMeter)<=cone) return true;
     const auto panel=value.anchor.at(observation.npcPosition);
     return angleToPanel(*s.head,{panel.center[0],panel.center[1],panel.center[2]},panel.physicalWidth*.5f)<=cone;
+}
+// The player's head aims at the panel itself (not merely the NPC), within a small margin.
+bool gazesAtPanel(const Entry& value,const native::Observation& observation) {
+    const auto& s=state();
+    if (!s.head || !value.presented) return false;
+    const auto panel=value.anchor.at(observation.npcPosition);
+    const auto vector=[](const float* v){return std::array<float,3>{v[0],v[1],v[2]};};
+    return dg::lookingAtPanel(*s.head,vector(panel.center),vector(panel.right),vector(panel.up),vector(panel.front),
+        panel.physicalWidth*.5f,panel.physicalHeight*.5f,gazePanelMarginMeters*unitsPerMeter);
+}
+// Hands the right controller's trigger, grip and the stick's vertical axis to the panel
+// the player looks at, or gives them back. Renewed every input callback while held.
+void captureForGaze(bool active) {
+    auto& s=state();
+    if (!active && !s.gazeCapture) return;
+    rpsui::api::input::Capture request;
+    if (active) {
+        request.buttons[1]=(1ull<<33)|(1ull<<2);
+        request.stickAxes[1]=static_cast<std::uint8_t>(rpsui::api::input::StickAxis::Vertical);
+    }
+    const bool held=s.input->capture(s.subscription,&request) && active;
+    if (held!=s.gazeCapture) spdlog::info("Dialogue gaze control {}",held?"took the right trigger, grip and stick up/down":"released the right controller");
+    s.gazeCapture=held;
+}
+bool skipLine(Entry& value,std::uint64_t speechKey) {
+    if (speechKey==value.lastSkippedSpeech || !native::skip(value.identity,speechKey)) return false;
+    value.lastSkippedSpeech=speechKey;
+    spdlog::info("Dialogue skip requested actor={:08X} scene={:08X} speech={:016X}",
+        value.identity.actorId,value.identity.sceneId,speechKey);
+    return true;
+}
+void choose(Entry& value,const Selection& selection) {
+    auto& s=state();
+    if (!s.controls.select(value.conversation,selection)) return;
+    const auto queued=s.controls.take(value.conversation);
+    if (!queued || queued->option>=value.snapshot->choices.size()) return;
+    const auto& row=value.snapshot->choices[queued->option];
+    if (native::select(value.identity,row.nativeOption,row.infoId)) {
+        value.conversation.stage=Stage::Speaking;publish(value);
+        spdlog::info("Dialogue response actor={:08X} scene={:08X} info={:08X}",
+            value.identity.actorId,value.identity.sceneId,row.infoId);
+    } else value.needsRefresh=true;
+}
+// One gaze-controlled frame of the conversation the player looks at: the stick moves the
+// highlight, trigger chooses it (or skips the NPC's line), grip ends the conversation.
+void gazeControl(Entry& value,const rpsui::api::input::HandInput& hand,double seconds) {
+    auto& s=state();
+    const auto& choices=value.snapshot->choices;
+    if (value.highlightRevision!=value.conversation.revision) {
+        value.highlightRevision=value.conversation.revision;value.highlight=firstEnabled(choices);
+    }
+    const auto command=s.navigator.update({hand.stick[1],(hand.pressed&(1ull<<33))!=0,
+        (hand.pressed&((1ull<<2)|(1ull<<34)))!=0},seconds);
+    if (command.step) value.highlight=moveHighlight(choices,value.highlight,command.step);
+    if (command.dismiss) {
+        value.leaveRequested=true;
+        spdlog::info("Dialogue dismissed with grip actor={:08X} scene={:08X}",value.identity.actorId,value.identity.sceneId);
+    } else if (command.confirm) {
+        if (value.conversation.stage==Stage::Speaking && value.speechKey) (void)skipLine(value,value.speechKey);
+        else if (value.conversation.stage==Stage::Waiting && value.highlight>=0 &&
+            static_cast<std::size_t>(value.highlight)<choices.size() && choices[static_cast<std::size_t>(value.highlight)].enabled)
+            choose(value,{value.conversation.id,value.conversation.revision,static_cast<std::uint32_t>(value.highlight)});
+    }
+    value.view->setHighlight(value.highlight);
 }
 // Only one conversation exists at a time. Keep the native owner, else the
 // newest; the rest take the ordinary full exit. Covers save restores and
@@ -389,7 +461,9 @@ void tick(const rpsui::api::input::Frame& frame) {
         value->shown=cursor || looked(*value,*observation);
         value->opacity=fadeToward(value->opacity,value->shown,elapsed);
         if (!pose(*value,*observation)) continue;
-        if (cursor && value->presented) focused=value->conversation.id;
+        // Looking at the panel focuses it as the pointer does; the pointer wins while on it.
+        value->gazed=!cursor && value->opacity>=1.f && gazesAtPanel(*value,*observation);
+        if ((cursor || value->gazed) && value->presented) focused=value->conversation.id;
     }
     s.controls.focus(focused);
     auto* active=entry(s.controls.active());
@@ -427,30 +501,24 @@ void tick(const rpsui::api::input::Frame& frame) {
         }
     }
     active=entry(s.controls.active());
+    // Gaze control belongs to the active conversation while the player looks at its panel.
+    Entry* gazing=active && active->gazed && !active->closing && !active->leaveRequested && active->snapshot &&
+        s.controls.focused()==active->conversation.id &&
+        (active->conversation.stage==Stage::Waiting || active->conversation.stage==Stage::Speaking) ? active : nullptr;
+    captureForGaze(gazing!=nullptr);
+    if (!gazing) s.navigator.reset();
+    for (auto& value:s.entries) if (value.get()!=gazing) value->view->setHighlight(-1);
+    if (gazing && s.gazeCapture) gazeControl(*gazing,frame.hands[1],frame.seconds);
     for (auto& value:s.entries) {
         const auto skip=value->view->takeSkip();
         if (skip && !value->closing && !value->leaveRequested && value->snapshot &&
             value.get()==active && s.controls.focused()==value->conversation.id &&
             value->conversation.stage==Stage::Speaking && skip->session==value->conversation.id &&
-            skip->revision==value->conversation.revision && skip->speechKey==value->speechKey &&
-            skip->speechKey!=value->lastSkippedSpeech && native::skip(value->identity,skip->speechKey)) {
-            value->lastSkippedSpeech=skip->speechKey;
-            spdlog::info("Dialogue skip requested actor={:08X} scene={:08X} speech={:016X}",
-                value->identity.actorId,value->identity.sceneId,skip->speechKey);
-        }
+            skip->revision==value->conversation.revision && skip->speechKey==value->speechKey)
+            (void)skipLine(*value,skip->speechKey);
         const auto selection=value->view->takeSelection();
         if (!selection || value->closing || value->leaveRequested || !value->snapshot) continue;
-        if (s.controls.select(value->conversation,*selection)) {
-            const auto queued=s.controls.take(value->conversation);
-            if (queued && queued->option<value->snapshot->choices.size()) {
-                const auto& row=value->snapshot->choices[queued->option];
-                if (native::select(value->identity,row.nativeOption,row.infoId)) {
-                    value->conversation.stage=Stage::Speaking;publish(*value);
-                    spdlog::info("Dialogue response actor={:08X} scene={:08X} info={:08X}",
-                        value->identity.actorId,value->identity.sceneId,row.infoId);
-                } else value->needsRefresh=true;
-            }
-        }
+        choose(*value,*selection);
     }
     // Conversations start only with the closest NPC the player keeps looking at.
     // Looking at another NPC ends a retained conversation only once its panel

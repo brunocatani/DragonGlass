@@ -7,6 +7,8 @@ struct Session {
     std::shared_ptr<const DialogueSnapshot> snapshot;
     float distance{2.f};
     bool open{true},leaving{};
+    // Ended with grip: not greeted again until the player leaves its radius.
+    bool dismissed{};
 };
 // Fictional scene data. Ownership/selection uses the production reducer;
 // only native scene execution and gaze are simulated. One conversation exists
@@ -21,6 +23,7 @@ public:
     bool select(int index,Selection selection);
     bool skip(int index,SkipRequest request);
     void finishReply();
+    void dismiss(int index);
     void distance(int index,float meters);
     const Session& session(int index) const {return sessions_.at(index);}
     int focused() const;

@@ -5,6 +5,7 @@
 #include <shellapi.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -46,9 +47,11 @@ struct Window {
         AppendMenuW(view,MF_STRING,ViewIris,L"Iris only");AppendMenuW(view,MF_STRING,ViewRowan,L"Rowan only");AppendMenuW(view,MF_STRING,ViewBoth,L"Both NPCs");
         AppendMenuW(view,MF_SEPARATOR,0,nullptr);AppendMenuW(view,MF_STRING,ShowControls,L"Show / hide preview controls");
         AppendMenuW(view,MF_STRING,RightHand,L"Right pointer hand");AppendMenuW(view,MF_STRING,LeftHand,L"Left pointer hand");
+        AppendMenuW(view,MF_SEPARATOR,0,nullptr);AppendMenuW(view,MF_STRING,StylePipBoy,L"Pip-Boy style");AppendMenuW(view,MF_STRING,StyleMinimal,L"Minimal style");
         const auto look=CreatePopupMenu();
         AppendMenuW(look,MF_STRING,LookIris,L"Iris");AppendMenuW(look,MF_STRING,LookRowan,L"Rowan");AppendMenuW(look,MF_STRING,LookAway,L"Away from both");
         AppendMenuW(test,MF_POPUP,reinterpret_cast<UINT_PTR>(look),L"Look at");
+        AppendMenuW(test,MF_STRING,GazeControl,L"Gaze control on / off (Up, Down, Enter, Backspace)");
         AppendMenuW(test,MF_STRING,FinishReply,L"Finish spoken reply");AppendMenuW(test,MF_STRING,Reset,L"Reset conversation");
         for(unsigned i=0;i<2;++i){
             const auto distance=CreatePopupMenu();const unsigned first=i?RowanNear:IrisNear;
@@ -105,9 +108,12 @@ void verify(Window& window,Gui& gui,const std::filesystem::path& output){
     dg::preview::App app(window.device.Get(),window.context.Get());
     require(GetMenu(window.handle)!=nullptr,"Native preview controls unavailable");
     ImVec2 mouse{-FLT_MAX,-FLT_MAX};bool down=false;float wheel=0;
+    constexpr std::array keys{ImGuiKey_UpArrow,ImGuiKey_DownArrow,ImGuiKey_Enter,ImGuiKey_Backspace};
+    std::array<bool,keys.size()> held{};
     const auto frame=[&]{
         ImGui::SetCurrentContext(gui.context);auto& io=ImGui::GetIO();io.DisplaySize={1680,1000};io.DeltaTime=1.f/60;
         io.AddMousePosEvent(mouse.x,mouse.y);io.AddMouseButtonEvent(0,down);io.AddMouseWheelEvent(0,wheel);wheel=0;
+        for(std::size_t k=0;k<keys.size();++k)io.AddKeyEvent(keys[k],held[k]);
         ImGui_ImplDX11_NewFrame();ImGui::NewFrame();app.draw(1680,1000);ImGui::Render();window.output();
     };
     const auto settle=[&]{for(int i=0;i<3;++i)frame();};
@@ -147,7 +153,19 @@ void verify(Window& window,Gui& gui,const std::filesystem::path& output){
     require(model.selections()==1,"Dragging a held press into a panel selected a response");
     point(1,400,300);wheel=-4;frame();for(int i=0;i<45;++i)frame();capture(L"05-scrolled.png");
     away();require(model.focused()==-1,"Outside-panel input remained captured");
-    std::ofstream(output/L"validation.txt")<<"PASS: native window + DX11 startup; shared panel renderer; gaze-only conversation; selection; spoken line kept on glance; skip; switch with fade; look-away hide and resume; 3 m exit; reentry; held-click gating; scroll; outside-panel release.\n";
+    // Gaze control: looking at the panel, the keys stand in for the right stick, trigger and grip.
+    const auto press=[&](std::size_t key){held[key]=true;frame();held[key]=false;settle();};
+    app.gazeControl(true);fade();
+    require(model.focused()==1 && app.highlight(1)==0,"Looking at the panel did not start gaze control on the first choice");
+    press(1);require(app.highlight(1)==1,"Stick down did not move the highlight");
+    capture(L"06-gaze-highlight.png");
+    app.style(dg::PanelStyle::Minimal);capture(L"07-minimal.png");app.style(dg::PanelStyle::PipBoy);
+    press(2);require(model.selections()==2 && model.speaking()==1,"Trigger did not choose the highlighted response");
+    capture(L"08-gaze-speaking.png");
+    press(2);require(model.speaking()<0,"Trigger did not skip the spoken line");
+    press(3);fade();require(!model.session(1).open,"Grip did not end the conversation");
+    require(!model.session(1).open,"A dismissed NPC greeted again while still in range");
+    std::ofstream(output/L"validation.txt")<<"PASS: native window + DX11 startup; shared panel renderer; gaze-only conversation; selection; spoken line kept on glance; skip; switch with fade; look-away hide and resume; 3 m exit; reentry; held-click gating; scroll; outside-panel release; gaze highlight, choose, skip and dismiss; Minimal style.\n";
 }
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){

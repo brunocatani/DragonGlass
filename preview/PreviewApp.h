@@ -1,6 +1,7 @@
 #pragma once
 #include "PreviewModel.h"
 #include "DialoguePanel.h"
+#include "GazeControl.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <imgui.h>
@@ -8,9 +9,9 @@
 #include <memory>
 
 namespace dg::preview {
-enum Command : unsigned {ViewIris=101,ViewRowan,ViewBoth,ShowControls,RightHand,LeftHand,
+enum Command : unsigned {ViewIris=101,ViewRowan,ViewBoth,ShowControls,RightHand,LeftHand,StylePipBoy=111,StyleMinimal,
     FinishReply=201,Reset, IrisNear=301,IrisInside,IrisBoundary,IrisOutside,
-    RowanNear=311,RowanInside,RowanBoundary,RowanOutside, LookIris=401,LookRowan,LookAway};
+    RowanNear=311,RowanInside,RowanBoundary,RowanOutside, LookIris=401,LookRowan,LookAway,GazeControl=411};
 struct Rect {
     ImVec2 min{},max{};
     bool contains(ImVec2 p) const {return p.x>=min.x && p.y>=min.y && p.x<max.x && p.y<max.y;}
@@ -25,6 +26,12 @@ public:
     void display(int value){if(value>=0 && value<=2)display_=value;}
     void toggleControls(){controls_=!controls_;}
     void command(unsigned value);
+    void style(PanelStyle value){style_=value;for(auto& panel:panels_)panel.setStyle(value);}
+    // Gaze control stands in with the keyboard: Up and Down for the stick, Enter for the
+    // trigger, Backspace for the grip, on the panel of the NPC the player looks at.
+    void gazeControl(bool value){gaze_=value;navigator_.reset();}
+    bool gazeControl() const{return gaze_;}
+    int highlight(int i) const{return highlight_.at(i);}
 private:
     struct Target {
         Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
@@ -44,6 +51,11 @@ private:
     bool left_{},down_{},controls_{};
     int display_{0},pressPanel_{-1},lastHover_{-1};
     float wheelDebt_{};
+    PanelStyle style_{PanelStyle::PipBoy};
+    bool gaze_{};
+    GazeNavigator navigator_;
+    std::array<int,2> highlight_{-1,-1};
+    std::array<std::uint64_t,2> highlightRevision_{};
 };
 void check(HRESULT result,const char* operation);
 }

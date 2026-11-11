@@ -35,7 +35,7 @@ std::vector<Choice> choices(int actor,int phase) {
 Model::Model(){reset();}
 void Model::reset(){
     controls_.reset();selections_=0;
-    for(int i=0;i<2;++i){sessions_[i].distance=2;open(i);close(i);}
+    for(int i=0;i<2;++i){sessions_[i].distance=2;sessions_[i].dismissed=false;open(i);close(i);}
     look(0);
 }
 void Model::open(int i){
@@ -58,7 +58,7 @@ void Model::update(){
     // Mirrors the coordinator: a looked-at NPC in range starts a conversation;
     // it replaces the other one only when that is not pointed at or speaking.
     const int other=1-looked_;
-    if(looked_>=0 && !sessions_[looked_].open &&
+    if(looked_>=0 && !sessions_[looked_].open && !sessions_[looked_].dismissed &&
         sessions_[looked_].distance<=activationDistanceMeters(defaultLeaveDistanceMeters)){
         const auto& previous=sessions_[other];
         if(previous.open && !previous.leaving && focused()!=other && speaking()!=other)close(other);
@@ -101,10 +101,16 @@ void Model::finishReply(){
     copy->spokenText.clear();copy->speechKey=0;copy->choices=choices(i,copy->conversation.phase);
     sessions_[i].snapshot=std::move(copy);update();
 }
+void Model::dismiss(int i){
+    if(i<0 || i>=2 || !sessions_[i].open || sessions_[i].leaving)return;
+    close(i);sessions_[i].dismissed=true;update();
+}
 void Model::distance(int i,float meters){
     if(i<0 || i>=2 || !std::isfinite(meters))return;
     auto& s=sessions_[i];s.distance=std::clamp(meters,0.f,14.f);
-    if(s.open && dialogueRange({0,0,0},{0,s.distance*70,0},70,defaultLeaveDistanceMeters)==RangeResult::Leave){
+    const bool outside=dialogueRange({0,0,0},{0,s.distance*70,0},70,defaultLeaveDistanceMeters)==RangeResult::Leave;
+    if(outside)s.dismissed=false;
+    if(s.open && outside){
         if(speaking()>=0 && speaking()!=i)s.leaving=true;else close(i);
         if(focused()==i)controls_.focus(0);
     }
