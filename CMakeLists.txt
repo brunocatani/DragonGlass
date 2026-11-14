@@ -53,7 +53,7 @@ target_compile_features(DGSettings PUBLIC cxx_std_23)
 target_compile_definitions(DGSettings PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(DGSettings PRIVATE /MP /utf-8 /W4)
 target_link_libraries(DGSettings PUBLIC RPS::Settings spdlog::spdlog)
-add_library(DGDialogue SHARED src/Plugin.cpp src/Runtime.cpp)
+add_library(DGDialogue SHARED src/Plugin.cpp src/Runtime.cpp src/XdiFramework.cpp)
 set_target_properties(DGDialogue PROPERTIES OUTPUT_NAME DG_dialogue)
 target_link_libraries(DGDialogue PRIVATE DGNative DGPanel DGSettings)
 target_compile_features(DGDialogue PRIVATE cxx_std_23)
@@ -64,7 +64,10 @@ if(DEFINED COPY_PLUGIN_BASE_PATH AND NOT COPY_PLUGIN_BASE_PATH STREQUAL "")
   add_custom_command(TARGET DGDialogue POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${COPY_PLUGIN_BASE_PATH}/F4SE/Plugins"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:DGDialogue>" "${COPY_PLUGIN_BASE_PATH}/F4SE/Plugins/"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_PDB_FILE:DGDialogue>" "${COPY_PLUGIN_BASE_PATH}/F4SE/Plugins/")
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_PDB_FILE:DGDialogue>" "${COPY_PLUGIN_BASE_PATH}/F4SE/Plugins/"
+    # data/mod: the XDI framework's game data (XDI.esm, built from data/plugin-source,
+    # and Scripts/XDI.pex, compiled from data/script-source).
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/data/mod" "${COPY_PLUGIN_BASE_PATH}")
 endif()
 enable_testing()
 add_executable(DGConversationStateTests tests/ConversationStateTests.cpp)

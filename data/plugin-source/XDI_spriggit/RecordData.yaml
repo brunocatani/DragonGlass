@@ -1,0 +1,16 @@
+SpriggitSource:
+  PackageName: Spriggit.Yaml.Fallout4
+  Version: 0.40
+ModKey: XDI.esm
+GameRelease: Fallout4VR
+ModHeader:
+  Flags:
+  - Master
+  Stats:
+    Version: 0.95
+  Author: DG Dialogue
+  Description: XDI framework forms provided by DG Dialogue for mods built on XDI.
+  MasterReferences:
+  - Master: Fallout4.esm
+    FileSize: 0
+  INTV: 0x01000000

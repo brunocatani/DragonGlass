@@ -3,6 +3,7 @@
 #include "NativeDialogue.h"
 #include "DialogueStyle.h"
 #include "PanelSettings.h"
+#include "XdiFramework.h"
 #include <ShlObj.h>
 #include <spdlog/async.h>
 #include <spdlog/sinks/rotating_file_sink.h>
@@ -56,6 +57,7 @@ void onMessage(F4SE::MessagingInterface::Message* message) noexcept {
             } catch (const std::exception& error) {
                 spdlog::error("Panel settings unavailable; using defaults: {}",error.what());
             }
+            dg::xdi::loadForms();
             if (dg::startRuntime()) spdlog::info("Dialogue UI registered; waiting for the loaded gameplay session");
             else spdlog::error("Dialogue requires RPS UI Framework with FocusedPanel API 1.0");
             break;
@@ -88,6 +90,9 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadIn
         serialization->SetUniqueID(0x4c444744);
         serialization->SetSaveCallback(save);serialization->SetLoadCallback(load);serialization->SetRevertCallback(revert);
         if (!dg::native::installHooks()) return false;
+        const auto* papyrus=F4SE::GetPapyrusInterface();
+        if (!papyrus || !papyrus->Register(dg::xdi::bindPapyrus))
+            spdlog::error("Papyrus registration failed; scripts calling XDI functions get no result");
         spdlog::info("Load complete: native boundaries guarded; configured radius full-exit; focused conversation ownership");
         return true;
     } catch(const std::exception& error) {spdlog::error("Dialogue load failed: {}",error.what());return false;}

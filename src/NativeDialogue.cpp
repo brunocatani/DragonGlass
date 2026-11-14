@@ -429,6 +429,237 @@ ReadStage choice(void* info,std::uint32_t index,void* quest,Choice& out) {
     out.challengeResult=function<std::int32_t(*)(void*)>(0x60c600)(leaf);
     return ReadStage::Ready;
 }
+// ---- XDI framework ---------------------------------------------------------
+// Game-thread state: forms resolved at data ready, and the extended response the
+// player submitted. select() arms it; the response-resolution hooks below read
+// it. Scene updates, DG's input callback and both of those run on the game thread.
+XdiForms xdiForms;
+struct ExtendedSelection {
+    std::uint32_t sceneId{},actionId{},slot{4},playerInfo{};
+    std::int32_t index{-1};
+    bool voiced{};
+};
+std::optional<ExtendedSelection> armed;
+constexpr auto keywordType=static_cast<std::uint8_t>(RE::ENUM_FORM_ID::kKYWD);
+constexpr auto globalType=static_cast<std::uint8_t>(RE::ENUM_FORM_ID::kGLOB);
+bool sceneHasKeyword(void* scene,std::uint32_t keywordId) noexcept {
+    auto* keyword=keywordId?RE::TESForm::GetFormByID(keywordId):nullptr;
+    if (!formType(scene,0x7e) || !formType(keyword,keywordType)) return false;
+    // BGSScene's keyword interface sits at +20 (vtable 142CEB430). Its slot 1,
+    // 575B00, rebases by -20 and looks the scene up in the scene keyword map.
+    return function<bool(*)(void*,void*,void*)>(0x575b00)(static_cast<std::uint8_t*>(scene)+0x20,keyword,nullptr);
+}
+bool extendedScene(void* scene) noexcept {
+    return std::any_of(xdiForms.activationKeywords.begin(),xdiForms.activationKeywords.end(),
+        [scene](std::uint32_t keyword){return sceneHasKeyword(scene,keyword);});
+}
+// The alias resolution of the native INFO resolver 2ABF70: TESQuest::GetAliasedRef
+// (5C7A20) writes the alias's handle, which the handle table resolves.
+RE::NiPointer<RE::TESObjectREFR> aliasRef(void* quest,std::uint32_t alias) {
+    std::uint32_t handle{};
+    auto* written=function<std::uint32_t*(*)(void*,std::uint32_t*,std::uint32_t)>(0x5c7a20)(quest,&handle,alias);
+    return written?resolve(*written):RE::NiPointer<RE::TESObjectREFR>{};
+}
+// TESTopicInfo::CheckCondition (60DAA0): deleted and said-once state, the
+// owning quest's dialogue conditions, then the INFO's own conditions.
+bool infoAvailable(void* info,RE::TESObjectREFR* subject,RE::TESObjectREFR* target) noexcept {
+    bool unused{};
+    return function<bool(*)(void*,bool*,RE::TESObjectREFR*,RE::TESObjectREFR*)>(0x60daa0)(info,&unused,subject,target);
+}
+bool hasContent(void* info) noexcept {
+    void* responses{};void* shared{};
+    return formType(info,0x4f) && read(info,0x48,responses) && read(info,0x30,shared) && (responses || shared);
+}
+struct TopicInfos {
+    std::uintptr_t entries{};
+    std::uint32_t count{};
+};
+bool topicInfos(void* topic,TopicInfos& out) noexcept {
+    // TESTopic +50 INFO* array (entries may be null), +60 count: TESTopic::Compact 6068A0.
+    out={};
+    return topic && read(topic,0x50,out.entries) && read(topic,0x60,out.count) &&
+        out.count<=0xffff && (!out.count || plausible(out.entries));
+}
+void* topicInfo(const TopicInfos& infos,std::uint32_t index) noexcept {
+    void* info{};
+    return index<infos.count && read(infos.entries+index*sizeof(void*),info) && formType(info,0x4f)?info:nullptr;
+}
+struct ExtendedRow {
+    void* info{};
+    std::uint32_t slot{},first{},last{}; // npcResponse[slot] INFOs [first,last) answer it
+};
+// XDI's option list for a player dialogue action: every player INFO with content
+// in response topics 0-3 (+20), in slot then array order, each paired with the NPC
+// INFOs of npcResponse[slot] (+98) from its own index up to the next player INFO.
+// The row index is the XDI option ID.
+std::vector<ExtendedRow> extendedRows(void* action) {
+    std::vector<ExtendedRow> rows;
+    for (std::uint32_t slot=0;slot<4;++slot) {
+        void* playerTopic{};void* npcTopic{};TopicInfos player,npc;
+        if (!read(action,0x20+slot*8,playerTopic) || !topicInfos(playerTopic,player)) continue;
+        if (!read(action,0x98+slot*8,npcTopic) || !topicInfos(npcTopic,npc)) npc={};
+        for (std::uint32_t index=0;index<player.count;++index) {
+            void* info=topicInfo(player,index);
+            if (!hasContent(info)) continue;
+            std::uint32_t next=index+1;
+            while (next<player.count && !hasContent(topicInfo(player,next))) ++next;
+            if (next==player.count && npc.count>player.count) next=npc.count;
+            rows.push_back({info,slot,index,next});
+        }
+    }
+    return rows;
+}
+void* extendedNpcInfo(void* action,const ExtendedRow& row,RE::TESObjectREFR* npc,RE::TESObjectREFR* pc) noexcept {
+    void* topic{};TopicInfos infos;
+    if (!read(action,0x98+row.slot*8,topic) || !topicInfos(topic,infos)) return nullptr;
+    for (auto index=row.first;index<row.last && index<infos.count;++index)
+        if (auto* info=topicInfo(infos,index);info && infoAvailable(info,npc,pc)) return info;
+    return nullptr;
+}
+// XDI's rule for an NPC Response action: its response topics 0-3 (+20) flattened
+// into option slots, where an info group (form flag 40) takes one slot and its
+// children (TESTopicInfo::GetParentInfoGroup, 60BD50) fill it. The first
+// available INFO in the chosen option's slot answers; an empty one answers nothing.
+void* extendedResponseInfo(void* action,void* scene,std::int32_t option,RE::PlayerCharacter* pc) {
+    void* quest{};std::uint32_t alias{};
+    if (option<0 || !read(scene,0xa8,quest) || !read(action,8,alias)) return nullptr;
+    auto npc=aliasRef(quest,alias);
+    RE::TESObjectREFR* subject=npc?npc.get():pc;
+    const auto wanted=static_cast<std::size_t>(option);
+    std::vector<std::vector<void*>> slots(wanted+1);
+    std::vector<std::pair<void*,std::size_t>> groups;
+    std::size_t next=0;
+    for (std::uint32_t c=0;c<4 && next<=wanted+1;++c) {
+        void* topic{};TopicInfos infos;
+        if (!read(action,0x20+c*8,topic) || !topicInfos(topic,infos)) continue;
+        for (std::uint32_t index=0;index<infos.count && next<=wanted+1;++index) {
+            void* info=topicInfo(infos,index);std::uint32_t flags{};
+            if (!info || !read(info,0x10,flags)) continue;
+            if (flags&0x40) {groups.emplace_back(info,next++);continue;}
+            if (void* parent=function<void*(*)(void*)>(0x60bd50)(info)) {
+                const auto group=std::find_if(groups.begin(),groups.end(),[parent](const auto& value){return value.first==parent;});
+                if (group!=groups.end() && group->second<slots.size()) slots[group->second].push_back(info);
+            } else if (next<=wanted) slots[next++].push_back(info);
+            else break;
+        }
+    }
+    for (void* info:slots[wanted]) if (infoAvailable(info,subject,pc)) return hasContent(info)?info:nullptr;
+    return nullptr;
+}
+ReadStage extendedChoices(RE::PlayerCharacter* pc,const Scene& scene,const Action& action,std::vector<Choice>& out) {
+    auto npc=aliasRef(scene.quest,action.alias);
+    RE::TESObjectREFR* target=npc?npc.get():pc;
+    const auto rows=extendedRows(action.address);
+    for (std::size_t index=0;index<rows.size();++index) {
+        // Like the native slots, an INFO whose conditions fail is not offered.
+        if (!infoAvailable(rows[index].info,pc,target)) continue;
+        Choice row;
+        if (const auto stage=choice(rows[index].info,rows[index].slot,scene.quest,row);stage!=ReadStage::Ready) return stage;
+        row.extendedIndex=static_cast<std::int32_t>(index);
+        out.push_back(std::move(row));
+    }
+    return ReadStage::Ready;
+}
+// An extended response is submitted through its INFO's own slot, so every engine
+// reader of the player's choice (PlayerCharacter +11AC, copied to the action's
+// +E0 by its slot 16, 2AA450) stays in range. XDI's option+5 encoding is not
+// used: 2A9570 and 2A9660 index four-entry tables with that value unchecked.
+// What the call sites below reach: the native resolver or another plugin's detour.
+std::uintptr_t playerInfoCallee{},npcInfoCallee{},playerGreetCallee{};
+std::uintptr_t responseTopicCallee{},responseStopCallee{},responseInfoCallee{};
+using InfoResolver=void*(*)(void*,void*,RE::TESObjectREFR*,std::uint32_t);
+using ResponseResolver=void*(*)(void*,void*);
+using Greet=bool(*)(void*,RE::Actor*,void*,void*,bool,bool,bool,bool);
+bool armedAction(void* scene,void* action) noexcept {
+    std::uint32_t id{},selected{};
+    return armed && formId(scene)==armed->sceneId && read(action,0x18,id) && id==armed->actionId &&
+        read(action,0xe0,selected) && selected==armed->slot;
+}
+void* armedPlayerInfo(void* action) {
+    const auto rows=extendedRows(action);
+    const auto index=static_cast<std::size_t>(armed->index);
+    return index<rows.size() && formId(rows[index].info)==armed->playerInfo?rows[index].info:nullptr;
+}
+// Player dialogue action update, player INFO for the selection (call at 2AB166).
+void* playerInfoHook(void* action,void* scene,RE::TESObjectREFR* target,std::uint32_t slot) noexcept {
+    try {
+        if (armed && formId(scene)==armed->sceneId) {
+            if (armedAction(scene,action)) {
+                if (auto* info=armedPlayerInfo(action)) return info;
+                spdlog::error("XDI response INFO {:08X} (option {}) left scene={:08X}; no response is given",
+                    armed->playerInfo,armed->index,armed->sceneId);
+                armed.reset();
+                return nullptr;
+            }
+            // A different native selection replaced the extended one. 4 means the
+            // action has not copied a selection from the player yet.
+            std::uint32_t selected{4};
+            if (read(action,0xe0,selected) && selected<4) armed.reset();
+        }
+    } catch(...) {armed.reset();return nullptr;}
+    return reinterpret_cast<InfoResolver>(playerInfoCallee)(action,scene,target,slot);
+}
+// AIProcess::ProcessGreet for the player's line (call at 2AB3B9). XDI plays no
+// player line unless the scene has XDI_AllowPlayerVoice. The skipped line's end
+// processing XDI performs is done here: said tracking (60DED0, as RunResult does)
+// and its scene link through the engine's TESTopicInfo::StartScene (60DFD0).
+bool playerGreetHook(void* process,RE::Actor* speaker,void* topic,void* info,bool a,bool b,bool c,bool d) noexcept {
+    if (armed && !armed->voiced && speaker==player() && formId(info)==armed->playerInfo) {
+        function<void(*)(void*)>(0x60ded0)(info);
+        if (function<void*(*)(void*)>(0x60cf70)(info)) function<void(*)(void*,RE::TESObjectREFR*)>(0x60dfd0)(info,speaker);
+        return true;
+    }
+    return reinterpret_cast<Greet>(playerGreetCallee)(process,speaker,topic,info,a,b,c,d);
+}
+// Player dialogue action update, NPC answer for the selection (call at 2AB4F5).
+void* npcInfoHook(void* action,void* scene,RE::TESObjectREFR* target,std::uint32_t slot) noexcept {
+    try {
+        if (armedAction(scene,action)) {
+            const auto rows=extendedRows(action);
+            const auto index=static_cast<std::size_t>(armed->index);
+            void* quest{};std::uint32_t alias{};auto* pc=player();
+            if (index>=rows.size() || !pc || !read(scene,0xa8,quest) || !read(action,8,alias)) return nullptr;
+            auto npc=aliasRef(quest,alias);
+            void* answer=extendedNpcInfo(action,rows[index],npc?npc.get():pc,pc);
+            // Without a player line the challenge result is not shown when the
+            // player's voice timer runs out; XDI runs Actor::UpdateVoiceTimer (DFA7E0).
+            if (!armed->voiced && function<std::uint32_t(*)(void*)>(0x60c3b0)(rows[index].info))
+                function<void(*)(RE::Actor*,bool)>(0xdfa7e0)(pc,true);
+            return answer;
+        }
+    } catch(...) {return nullptr;}
+    return reinterpret_cast<InfoResolver>(npcInfoCallee)(action,scene,target,slot);
+}
+bool armedResponse(void* scene) noexcept {
+    std::uint32_t input{};auto* pc=player();
+    return armed && formId(scene)==armed->sceneId && pc && read(pc,0x11ac,input) && input==armed->slot;
+}
+// NPC Response action: start (2A8CDC, current topic), stop (2A8EB7, the line to
+// fade) and update (2A9300, the line to speak) resolve the same answer.
+void* responseTopicHook(void* action,void* scene) noexcept {
+    try {
+        if (armedResponse(scene)) {
+            void* topic{};void* info=extendedResponseInfo(action,scene,armed->index,player());
+            return info && read(info,0x20,topic)?topic:nullptr;
+        }
+    } catch(...) {return nullptr;}
+    return reinterpret_cast<ResponseResolver>(responseTopicCallee)(action,scene);
+}
+void* responseStopHook(void* action,void* scene) noexcept {
+    try {
+        if (armedResponse(scene)) return extendedResponseInfo(action,scene,armed->index,player());
+    } catch(...) {return nullptr;}
+    return reinterpret_cast<ResponseResolver>(responseStopCallee)(action,scene);
+}
+void* responseInfoHook(void* action,void* scene) noexcept {
+    try {
+        if (armedResponse(scene)) return extendedResponseInfo(action,scene,armed->index,player());
+    } catch(...) {return nullptr;}
+    return reinterpret_cast<ResponseResolver>(responseInfoCallee)(action,scene);
+}
+void retireExtended(std::uint32_t sceneId) noexcept {
+    if (armed && armed->sceneId==sceneId) armed.reset();
+}
 ReadResult snapshot(RE::PlayerCharacter* pc,RE::TESObjectREFR* actor,const Scene& scene,const Action& action) {
     ReadResult result;
     DialogueSnapshot value;
@@ -453,7 +684,10 @@ ReadResult snapshot(RE::PlayerCharacter* pc,RE::TESObjectREFR* actor,const Scene
         }
     }
     using GetInfo=void*(*)(void*,void*,RE::TESObjectREFR*,std::uint32_t);
-    if (action.address) for (const auto index : {3u,0u,1u,2u}) {
+    if (action.address && extendedScene(scene.address)) {
+        result.stage=extendedChoices(pc,scene,action,value.choices);
+        if (result.stage!=ReadStage::Ready) return result;
+    } else if (action.address) for (const auto index : {3u,0u,1u,2u}) {
         auto* info=function<GetInfo>(0x2abf70)(action.address,scene.address,actor,index);
         if (!info) continue;
         Choice row;
@@ -491,7 +725,23 @@ bool initialize() noexcept {
             guard(0x60c850,{0x48,0x89,0x5c,0x24,0x18,0x57,0x48,0x83,0xec,0x20}) &&
             guard(0x60c3b0,{0x48,0x89,0x5c,0x24,0x10,0x57,0x48,0x83,0xec,0x20}) &&
             guard(0x60c600,{0x48,0x89,0x5c,0x24,0x10,0x57,0x48,0x83,0xec,0x20}) &&
-            guard(0x55ff50,{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10});
+            guard(0x55ff50,{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10}) &&
+            // XDI framework: alias resolution, INFO conditions, said tracking,
+            // scene links, info groups, voice timer, scene keywords.
+            guard(0x5c7a20,{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10}) &&
+            guard(0x60daa0,{0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x6c,0x24,0x18}) &&
+            guard(0x60ded0,{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57}) &&
+            guard(0x60dfb0,{0x48,0x8b,0x01,0xba,0x00,0x00,0x00,0x80,0xc6,0x41,0x43,0x00}) &&
+            guard(0x60dfd0,{0x40,0x56,0x57,0x41,0x56,0x48,0x83,0xec,0x20}) &&
+            guard(0x60d020,{0x48,0x89,0x5c,0x24,0x10,0x57,0x48,0x83,0xec,0x30}) &&
+            guard(0x60d0d0,{0x48,0x89,0x5c,0x24,0x08,0x56,0x48,0x83,0xec,0x40}) &&
+            guard(0x60d2c0,{0x40,0x53,0x56,0x57,0x48,0x83,0xec,0x40}) &&
+            guard(0x60bd50,{0x48,0x89,0x5c,0x24,0x10,0x57,0x48,0x83,0xec,0x20}) &&
+            guard(0xdfa7e0,{0x40,0x56,0x41,0x57,0x48,0x81,0xec,0x88,0,0,0}) &&
+            guard(0x575b00,{0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x74,0x24,0x18,0x57}) &&
+            guard(0xe7ed70,{0x4c,0x89,0x4c,0x24,0x20,0x53,0x55,0x41,0x55}) &&
+            guard(0x2a9570,{0x48,0x89,0x5c,0x24,0x18,0x48,0x89,0x74,0x24,0x20,0x57}) &&
+            guard(0x2a9660,{0x48,0x89,0x5c,0x24,0x18,0x48,0x89,0x74,0x24,0x20,0x57});
         return initialized;
     } catch(...) {return false;}
 }
@@ -531,6 +781,17 @@ bool select(const Identity& identity,std::uint32_t nativeOption,std::uint32_t ex
         return choice.nativeOption==nativeOption && choice.infoId==expectedInfo && choice.enabled;
     });
     if (row==value.choices.end()) return false;
+    if (row->extendedIndex>=0) {
+        auto* scene=RE::TESForm::GetFormByID(identity.sceneId);
+        armed=ExtendedSelection{identity.sceneId,identity.actionId,nativeOption,expectedInfo,row->extendedIndex,
+            sceneHasKeyword(scene,xdiForms.allowPlayerVoice)};
+        // XDI's menu stores the option ID in every registered result global
+        // before it submits the choice; scene and INFO conditions read them.
+        for (const auto id:xdiForms.resultGlobals) {
+            auto* global=RE::TESForm::GetFormByID(id);
+            if (formType(global,globalType)) static_cast<RE::TESGlobal*>(global)->value=static_cast<float>(row->extendedIndex);
+        }
+    } else armed.reset();
     function<void(*)(RE::PlayerCharacter*,std::uint32_t)>(0xf27020)(player(),nativeOption);
     return true;
 }
@@ -842,6 +1103,30 @@ bool installHooks() noexcept {
             spdlog::error("DG hook boundary rejected at RVA {:X}; no hooks installed",hook.rva);
             return false;
         }
+        // XDI response resolution: calls inside the player dialogue action's update
+        // (vtable 142CA0788 slot 21, 2AAD60) and the NPC Response action's start,
+        // stop and update (vtable 142CEB6C8 slots 18, 19, 21).
+        struct CallSite {
+            std::uintptr_t site,callee,replacement;
+            std::uintptr_t* continuation;
+        };
+        const std::array calls{
+            CallSite{0x2ab166,0x2abf70,reinterpret_cast<std::uintptr_t>(&playerInfoHook),&playerInfoCallee},
+            CallSite{0x2ab3b9,0xe7ed70,reinterpret_cast<std::uintptr_t>(&playerGreetHook),&playerGreetCallee},
+            CallSite{0x2ab4f5,0x2abf70,reinterpret_cast<std::uintptr_t>(&npcInfoHook),&npcInfoCallee},
+            CallSite{0x2a8cdc,0x2a9570,reinterpret_cast<std::uintptr_t>(&responseTopicHook),&responseTopicCallee},
+            CallSite{0x2a8eb7,0x2a9660,reinterpret_cast<std::uintptr_t>(&responseStopHook),&responseStopCallee},
+            CallSite{0x2a9300,0x2a9660,reinterpret_cast<std::uintptr_t>(&responseInfoHook),&responseInfoCallee},
+        };
+        for (const auto& call:calls) {
+            const auto resolved=RPS::Runtime::HookChain::resolveCall(image+call.site,image+call.callee);
+            if (!resolved) {
+                spdlog::error("DG call boundary rejected at RVA {:X}; no hooks installed",call.site);
+                return false;
+            }
+            if (resolved.foreign()) spdlog::info("DG call hook at RVA {:X} chains behind {}",call.site,resolved.owner);
+            *call.continuation=resolved.callee;
+        }
         originalManagerUpdate=reinterpret_cast<ManagerUpdate>(hooks[0].continuation);
         originalShowMenu=reinterpret_cast<ShowMenu>(hooks[1].continuation);
         originalFaceTarget=reinterpret_cast<FaceTarget>(hooks[2].continuation);
@@ -849,6 +1134,7 @@ bool installHooks() noexcept {
         originalSceneUpdate=reinterpret_cast<SceneUpdate>(hooks[4].continuation);
         for (const auto& hook:hooks) F4SE::GetTrampoline().write_branch<5>(image+hook.rva,hook.replacement);
         F4SE::GetTrampoline().write_call<5>(image+0xce9e3e,reinterpret_cast<std::uintptr_t>(&dialogueGunPoseHook));
+        for (const auto& call:calls) F4SE::GetTrampoline().write_call<5>(image+call.site,call.replacement);
         spdlog::info("DG guarded dialogue hooks installed");
         return true;
     } catch(...) {return false;}
@@ -872,6 +1158,7 @@ void setOwnedPause(std::uint32_t sceneId,bool paused) noexcept {
     }
 }
 void resetOwnedPauses() noexcept {
+    armed.reset();
     nextDetachLogMilliseconds=0;
     lastServiceMilliseconds=0;
     pendingEntry.store(0,std::memory_order_release);pendingGreetingInfo=0;menuCloseQueued=false;
@@ -947,6 +1234,7 @@ bool leave(const Identity& identity) {
     auto actor=target(menu); auto* scene=pc->GetCurrentScene();
     if (!actor || !scene) return false;
     setOwnedPause(identity.sceneId,false);
+    retireExtended(identity.sceneId);
     function<void(*)(void*,RE::TESObjectREFR*,RE::BGSScene*,bool)>(0xceb250)(menu,actor.get(),scene,true);
     if (formId(pc->GetCurrentScene())==identity.sceneId) pc->SetCurrentScene(nullptr);
     releasePresentation(identity.sceneId);
@@ -961,6 +1249,7 @@ bool completeStop(const Identity& identity) {
     auto* pc=player();
     auto* scene=RE::TESForm::GetFormByID(identity.sceneId);
     if (!pc || !originalSceneActive) return false;
+    retireExtended(identity.sceneId);
     if (!scene) {setOwnedPause(identity.sceneId,false);releasePresentation(identity.sceneId);return true;}
     if (!formType(scene,0x7e)) return false;
     if (pc->GetCurrentScene() && formId(pc->GetCurrentScene())!=identity.sceneId) return false;
@@ -983,6 +1272,32 @@ bool completeStop(const Identity& identity) {
         function<void(*)(void*,RE::TESObjectREFR*)>(0xceaf40)(menu,nullptr);
     }
     releasePresentation(identity.sceneId);
+    return true;
+}
+void setXdiForms(XdiForms forms) {
+    xdiForms=std::move(forms);
+}
+SceneLink sceneLink(void* info) noexcept {
+    if (!initialized || !formType(info,0x4f)) return {};
+    // TESTopicInfo::GetScene (60CF70) and its phase reader (60D020) take the
+    // engine's INFO -> scene table read lock (5A3CB90).
+    SceneLink link;
+    link.scene=function<void*(*)(void*)>(0x60cf70)(info);
+    if (link.scene) link.phase=function<std::uint32_t(*)(void*)>(0x60d020)(info);
+    return link;
+}
+bool setSceneLink(void* info,void* scene,std::uint32_t phase) noexcept {
+    if (!initialized || !formType(info,0x4f) || (scene && !formType(scene,0x7e))) return false;
+    // Both writers take that table's write lock: 60D2C0 stores scene and phase,
+    // 60D0D0 with no scene removes the INFO's entry.
+    if (scene) function<void(*)(void*,void*,void*,std::uint32_t)>(0x60d2c0)(info,scene,nullptr,phase);
+    else function<void(*)(void*,void*)>(0x60d0d0)(info,nullptr);
+    return true;
+}
+bool resetSaid(void* info) noexcept {
+    if (!initialized || !formType(info,0x4f)) return false;
+    // TESTopicInfo::ResetSaidOnceFlags: said-once byte +43 and its change flag.
+    function<void(*)(void*)>(0x60dfb0)(info);
     return true;
 }
 }

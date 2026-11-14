@@ -68,4 +68,23 @@ void setOwnedPause(std::uint32_t sceneId,bool paused) noexcept;
 void resetOwnedPauses() noexcept;
 std::uint32_t takeStopRequest() noexcept;
 bool completeStop(const Identity& identity);
+
+// XDI framework. A scene carrying one of the activation keywords lists every
+// player INFO of its player dialogue action instead of one per native slot.
+// Forms come from XDI.esm and Data/XDI/*.ini at game data ready (game thread).
+struct XdiForms {
+    std::vector<std::uint32_t> activationKeywords,resultGlobals;
+    std::uint32_t allowPlayerVoice{};
+};
+void setXdiForms(XdiForms forms);
+// Engine INFO -> scene link table, through the engine's own read/write lock:
+// callable from Papyrus threads. Borrowed form pointers, not retained.
+struct SceneLink {
+    void* scene{};
+    std::uint32_t phase{};
+};
+SceneLink sceneLink(void* info) noexcept;
+bool setSceneLink(void* info,void* scene,std::uint32_t phase) noexcept;
+// Clears an INFO's said-once state (game thread).
+bool resetSaid(void* info) noexcept;
 }

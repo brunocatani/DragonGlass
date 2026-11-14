@@ -1,0 +1,5 @@
+FormKey: 000802:XDI.esm
+EditorID: XDI_AllowPlayerVoice
+Color: '#00FFFFFF'
+Notes: XDI scenes with this keyword play the player's spoken line.
+Type: None
