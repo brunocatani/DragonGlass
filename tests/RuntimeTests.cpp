@@ -454,6 +454,24 @@ int main() try {
         std::abs(scrollPose.pose.center[0]+56.f)<.001f && std::abs(scrollPose.pose.center[1]-126.f)<.001f &&
         std::abs(scrollPose.pose.center[2]-126.f)<.001f && std::abs(scrollPose.pose.physicalWidth-112.f)<.001f,
         "INI-adjusted geometry failed the actual RPS pose contract");
+    // Player anchor: starts toward the NPC, holds through a turn inside the dead zone,
+    // then settles in front of the new facing, always as a pose RPS accepts.
+    PanelSettings following;following.anchor=PanelAnchorMode::Player;following.followWidthMeters=1.2f;
+    PanelAnchor follower;HeadPose eyes{{0,0,120},{0,1,0}};
+    require(follower.initializeFollow(eyes,{0,140,0},{0,0,0},following),"player panel anchor rejected");
+    const auto followed=[&](std::array<float,3> forward,int frames) {
+        eyes.forward=forward;
+        for (int frame=0;frame<frames;++frame) follower.follow(&eyes,{0,0,0},1./90.);
+        scrollPose.pose=follower.at({0,140,0});++scrollPose.sequence;
+        return host.submitPanelPresentation(s.owner,scrollPanel,scrollPose)==Result::Ok;
+    };
+    require(followed({std::sin(.17f),std::cos(.17f),0},90) && std::abs(scrollPose.pose.center[0])<.001f &&
+        std::abs(scrollPose.pose.center[1]-38.5f)<.001f && std::abs(scrollPose.pose.center[2]-102.5f)<.001f,
+        "player panel moved inside its turn dead zone");
+    // It rests once within a degree of the facing: under 0.7 units at this distance.
+    require(followed({1,0,0},270) && std::abs(scrollPose.pose.center[0]-38.5f)<.1f && std::abs(scrollPose.pose.center[1])<1.f &&
+        std::abs(scrollPose.pose.center[2]-102.5f)<.1f && scrollPose.pose.front[0]<0,
+        "player panel did not settle facing the eyes after a turn");
     std::cout<<"Single gaze-selected conversation, native handoff, configured exits, detached-pause recovery and safe panel retirement passed\n";
     return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

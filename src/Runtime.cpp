@@ -174,12 +174,21 @@ Entry* adopt(const native::Observation& observed) {
     for (const auto& previous:s.entries) if (!previous->closing && previous->identity.actorId==observed.identity.actorId) {
         value->anchor=previous->anchor;break;
     }
-    if (!value->anchor.ready() && !value->anchor.initialize(observed.npcPosition,observed.playerPosition,s.panelSettings)) return nullptr;
+    if (!value->anchor.ready()) {
+        const bool placed=s.panelSettings.anchor==PanelAnchorMode::Player ?
+            s.head && value->anchor.initializeFollow(*s.head,observed.npcPosition,observed.playerPosition,s.panelSettings) :
+            value->anchor.initialize(observed.npcPosition,observed.playerPosition,s.panelSettings);
+        if (!placed) {
+            spdlog::warn("Dialogue panel placement rejected actor={:08X} scene={:08X} anchor={} head={}",observed.identity.actorId,
+                observed.identity.sceneId,static_cast<unsigned>(s.panelSettings.anchor),s.head.has_value());
+            return nullptr;
+        }
+    }
     rpsui::api::framework::PanelRegistration registration;
     std::snprintf(registration.panelId,sizeof(registration.panelId),"DGDialogue_%llu",value->conversation.id);
     std::snprintf(registration.displayName,sizeof(registration.displayName),"Dialogue %08X",observed.identity.actorId);
     value->view->describe(registration);
-    registration.defaultPhysicalWidth=s.panelSettings.widthMeters*unitsPerMeter;
+    registration.defaultPhysicalWidth=s.panelSettings.panelWidthMeters()*unitsPerMeter;
     registration.minimumPhysicalWidth=registration.maximumPhysicalWidth=registration.defaultPhysicalWidth;
     registration.flags=static_cast<unsigned>(rpsui::api::framework::PanelFlag::Transparent)|
         static_cast<unsigned>(rpsui::api::framework::PanelFlag::FixedSize);
@@ -206,9 +215,11 @@ bool pose(Entry& value,const native::Observation& observation) {
     value.presented=true;return true;
 }
 // The player looks at the NPC's body or at the panel beside it. Once shown, a
-// panel keeps showing inside a wider release cone.
+// panel keeps showing inside a wider release cone. A panel following the player
+// goes wherever they look, so looking away never hides it.
 bool looked(const Entry& value,const native::Observation& observation) {
     const auto& s=state();
+    if (value.anchor.follows()) return true;
     if (!s.head) return true; // An HMD read failure never hides an open conversation.
     const float cone=s.panelSettings.gazeAngleDegrees+(value.shown?gazeReleaseMarginDegrees:0.f);
     if (angleToNpc(*s.head,observation.npcPosition,unitsPerMeter)<=cone) return true;
@@ -388,6 +399,13 @@ void tick(const rpsui::api::input::Frame& frame) {
     native::setPresentationReady(providerReady || !s.entries.empty());
     if (frame.ready || !providerReady) (void)native::completeEntry(providerReady,s.panelSettings.leaveDistanceMeters);
     if (!frame.ready) {s.controls.focus(0);return;}
+    // Read before any panel is placed: a panel following the player starts from it.
+    s.head=native::headPose();
+    if (s.head.has_value()!=s.headAvailable) {
+        s.headAvailable=s.head.has_value();
+        if (s.headAvailable) spdlog::info("Dialogue gaze available");
+        else spdlog::warn("Dialogue gaze unavailable: HMD pose rejected; open panels stay visible and no conversation starts");
+    }
 
     std::vector<SavedSession> restored;
     {
@@ -433,19 +451,13 @@ void tick(const rpsui::api::input::Frame& frame) {
         value->stopRequested=true;value->leaveRequested=true;
     }
     keepSingleConversation();
-    s.head=native::headPose();
-    if (s.head.has_value()!=s.headAvailable) {
-        s.headAvailable=s.head.has_value();
-        if (s.headAvailable) spdlog::info("Dialogue gaze available");
-        else spdlog::warn("Dialogue gaze unavailable: HMD pose rejected; open panels stay visible and no conversation starts");
-    }
     SessionId focused{};
     for (auto& value:s.entries) {
         if (value->closing) continue;
         const auto observation=native::observe(value->identity);
         if (!observation) {
             value->stopRequested=true;value->leaveRequested=true;
-        }
+        } else value->anchor.follow(s.head?&*s.head:nullptr,observation->playerPosition,elapsed);
         if (observation && dialogueRange(observation->playerPosition,observation->npcPosition,unitsPerMeter,s.panelSettings.leaveDistanceMeters)!=RangeResult::Inside)
             value->leaveRequested=true;
         if (value->view->failed()) value->leaveRequested=true;
@@ -522,8 +534,9 @@ void tick(const rpsui::api::input::Frame& frame) {
     }
     // Conversations start only with the closest NPC the player keeps looking at.
     // Looking at another NPC ends a retained conversation only once its panel
-    // has faded, its cursor is gone, its NPC line has finished and the new NPC
-    // has a greeting, so a passing glance never loses a conversation.
+    // has faded (a panel following the player never fades; gaze at it focuses it),
+    // its cursor is gone, its NPC line has finished and the new NPC has a
+    // greeting, so a passing glance never loses a conversation.
     const auto gazed=providerReady && s.head && !native::entryPending() ?
         native::gazeCandidate(s.sweep,*s.head,s.panelSettings.gazeAngleDegrees,s.panelSettings.leaveDistanceMeters) : 0;
     const auto chosen=s.dwell.update(gazed,frame.seconds);
@@ -546,7 +559,7 @@ void tick(const rpsui::api::input::Frame& frame) {
             if (result==native::BeginResult::Started && native::completeEntry(providerReady,s.panelSettings.leaveDistanceMeters)) {
                 if (const auto entered=native::observeCurrent()) (void)presentCurrent(*entered);
             }
-        } else if (live && live->identity.actorId!=chosen && !live->shown && live->opacity<=0.f &&
+        } else if (live && live->identity.actorId!=chosen && (live->anchor.follows() || (!live->shown && live->opacity<=0.f)) &&
             live->conversation.id!=focused && !(live==active && live->conversation.stage==Stage::Speaking)) {
             if (native::canGreet(chosen)) {
                 live->leaveRequested=true;live->switched=true;
