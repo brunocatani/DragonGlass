@@ -1,10 +1,12 @@
 #include "DialoguePanel.h"
 #include "DialogueStyle.h"
+#include "DialogueTheme.h"
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <RPS_UI_Framework/ImGuiBuild.h>
 #include <cmath>
 #include <algorithm>
+#include <array>
 #include <utility>
 #include <cstdio>
 
@@ -55,30 +57,58 @@ void RPSUI_CALL DialoguePanel::setup(const rpsui::api::framework::PanelSetup* se
         style.FontSizeBase=ui::textSize(36);
         style.WindowPadding={0,0};style.ItemSpacing={0,4};style.WindowBorderSize=0;
         style.ScrollbarSize=4;style.ScrollbarRounding=0;
-        style.Colors[ImGuiCol_ScrollbarBg]=ui::color(ui::theme().scrim,.45f);
-        style.Colors[ImGuiCol_ScrollbarGrab]=ui::color(ui::theme().textMuted,.7f);
         graphics.contextGeneration=setup->contextGeneration;
     } catch (...) {self.failed_.store(true);}
 }
 
 namespace {
-// The look of one row (a choice or the Skip button) in each style.
-struct RowLook {
-    ImU32 fill{},outline{},ink{};
-    float rounding{},outlineWidth{};
+ImU32 packed(const ui::Rgba& value) {return ImGui::ColorConvertFloat4ToU32({value.r,value.g,value.b,value.a});}
+ImVec4 vector(const ui::Rgba& value) {return {value.r,value.g,value.b,value.a};}
+// One surface: its fill from top to bottom, outline, text and corners.
+struct Surface {
+    ImU32 top{},bottom{},outline{},ink{},sheen{};
+    float rounding{},outlineWidth{},chamfer{};
 };
-RowLook rowLook(PanelStyle style,const rpsui::api::framework::Theme& theme,bool chosen,bool enabled) {
+// A choice or the Skip button. Minimal is flat in every theme: translucent rows, the chosen
+// one a solid fill. Pip-Boy rows take the theme's surfaces, its finish and its soft highlight.
+Surface rowLook(PanelStyle style,const ui::Palette& palette,bool chosen,bool enabled) {
     if (style==PanelStyle::Minimal) {
-        // Flat translucent rows; the chosen one inverts to a solid accent fill.
-        return {ui::packed(chosen?ui::color(theme.accent,.96f):ui::color(theme.background,.6f)),0,
-            ui::packed(chosen?ui::color(theme.onAccent):ui::color(enabled?theme.text:theme.textDisabled)),0.f,0.f};
+        const auto fill=packed(chosen?palette.flatChosen:palette.flatRow);
+        return {fill,fill,0,packed(chosen?palette.onFlatChosen:enabled?palette.text:palette.disabled)};
     }
-    // Pip-Boy: rounded rows on the theme's body; the chosen one is the theme's soft
-    // highlight (an accent tint, a thick accent outline and accent text), as every RPS UI panel.
-    if (chosen) return {ui::packed(ui::color(theme.accent,.20f)),ui::packed(ui::color(theme.accent)),
-        ui::packed(ui::color(theme.accent)),theme.rounding,theme.borderWidth*2.f};
-    return {ui::packed(ui::color(theme.background,.78f)),ui::packed(ui::color(theme.border)),
-        ui::packed(ui::color(enabled?theme.text:theme.textDisabled)),theme.rounding,theme.borderWidth};
+    if (chosen) return {packed(palette.chosenTop),packed(palette.chosenBottom),packed(palette.chosenBorder),
+        packed(palette.name),packed(palette.sheen),palette.rounding,palette.chosenBorderWidth,palette.chamfer};
+    return {packed(palette.rowTop),packed(palette.rowBottom),packed(palette.rowBorder),
+        packed(enabled?palette.text:palette.disabled),packed(palette.sheen),palette.rounding,palette.borderWidth,palette.chamfer};
+}
+// Knapped corners: the top-left and bottom-right cut by the whole chamfer, the others by less.
+std::array<ImVec2,8> facets(ImVec2 min,ImVec2 max,float chamfer) {
+    const float large=std::min(chamfer,std::min(max.x-min.x,max.y-min.y)*.4f),small=large*.4f;
+    return {{{min.x+large,min.y},{max.x-small,min.y},{max.x,min.y+small},{max.x,max.y-large},
+        {max.x-large,max.y},{min.x+small,max.y},{min.x,max.y-small},{min.x,min.y+large}}};
+}
+// fade scales each colour's opacity with the panel's.
+template<class Fade>
+void drawSurface(ImDrawList* draw,ImVec2 min,ImVec2 max,const Surface& look,const Fade& fade) {
+    const int first=draw->VtxBuffer.Size;
+    std::array<ImVec2,8> outline{};
+    if (look.chamfer>0) {outline=facets(min,max,look.chamfer);draw->AddConvexPolyFilled(outline.data(),8,fade(look.top));}
+    else draw->AddRectFilled(min,max,fade(look.top),look.rounding);
+    // Keeps each vertex's opacity, so the fill's edges stay smooth.
+    if (look.bottom!=look.top) ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw,first,draw->VtxBuffer.Size,min,{min.x,max.y},look.top,look.bottom);
+    if ((look.sheen>>IM_COL32_A_SHIFT)&0xff) {
+        // A gloss over the upper face, fading out downward, and the light along the top edge.
+        const float inset=look.chamfer>0?std::min(look.chamfer,std::min(max.x-min.x,max.y-min.y)*.4f):look.rounding;
+        const float left=min.x+inset,right=max.x-(look.chamfer>0?inset*.4f:inset);
+        const ImU32 gloss=fade(look.sheen),clear=gloss&~IM_COL32_A_MASK;
+        draw->AddRectFilledMultiColor({left,min.y+1.f},{right,min.y+(max.y-min.y)*.42f},gloss,gloss,clear,clear);
+        const auto alpha=std::min<ImU32>(255,((gloss>>IM_COL32_A_SHIFT)&0xff)*2);
+        draw->AddLine({left,min.y+.5f},{right,min.y+.5f},(gloss&~IM_COL32_A_MASK)|(alpha<<IM_COL32_A_SHIFT),1.f);
+    }
+    if (look.outlineWidth>0 && ((look.outline>>IM_COL32_A_SHIFT)&0xff)) {
+        if (look.chamfer>0) draw->AddPolyline(outline.data(),8,fade(look.outline),look.outlineWidth,ImDrawFlags_Closed);
+        else draw->AddRect(min,max,fade(look.outline),look.rounding,look.outlineWidth);
+    }
 }
 }
 
@@ -89,7 +119,7 @@ void RPSUI_CALL DialoguePanel::draw(const rpsui::api::framework::PanelDrawFrame*
     try {
         RPSUI_IMGUI_BIND(frame->imgui);
         ui::bindTheme(frame->theme);
-        const auto& theme=ui::theme();
+        const auto& palette=ui::palette(self.theme_.load(std::memory_order_acquire));
         const auto style=self.style_.load(std::memory_order_acquire);
         const bool pipBoy=style==PanelStyle::PipBoy;
         const auto value=self.snapshot_.load(std::memory_order_acquire);
@@ -103,10 +133,9 @@ void RPSUI_CALL DialoguePanel::draw(const rpsui::api::framework::PanelDrawFrame*
             const auto alpha=static_cast<ImU32>(((color>>IM_COL32_A_SHIFT)&0xff)*opacity+.5f);
             return (color&~IM_COL32_A_MASK)|(alpha<<IM_COL32_A_SHIFT);
         };
-        const auto box=[&](ImDrawList* draw,ImVec2 min,ImVec2 max,const RowLook& look) {
-            draw->AddRectFilled(min,max,fade(look.fill),look.rounding);
-            if (look.outlineWidth>0) draw->AddRect(min,max,fade(look.outline),look.rounding,look.outlineWidth);
-        };
+        const auto box=[&](ImDrawList* draw,ImVec2 min,ImVec2 max,const Surface& look) {drawSurface(draw,min,max,look,fade);};
+        auto& colors=ImGui::GetStyle().Colors;
+        colors[ImGuiCol_ScrollbarBg]=vector(palette.scrollTrack);colors[ImGuiCol_ScrollbarGrab]=vector(palette.scrollGrab);
         const bool opaque=opacity>=1.f;
         const bool inside=frame->pointerValid && frame->pointerX>=0 && frame->pointerY>=0 &&
             frame->pointerX<frame->layoutWidth && frame->pointerY<frame->layoutHeight;
@@ -139,9 +168,9 @@ void RPSUI_CALL DialoguePanel::draw(const rpsui::api::framework::PanelDrawFrame*
             ImGui::SetCursorPos({textInset,pipBoy?6.f:0.f});
             ImGui::PushFont(pipBoy && strong?strong:nullptr,ui::textSize(28));
             ImGui::PushTextWrapPos(io.DisplaySize.x-(showSkip?skipWidth+16.f:8.f));
-            if (pipBoy) ImGui::PushStyleColor(ImGuiCol_Text,ui::color(theme.accent));
+            ImGui::PushStyleColor(ImGuiCol_Text,vector(pipBoy?palette.name:palette.text));
             ImGui::TextUnformatted(value->name.c_str());
-            if (pipBoy) ImGui::PopStyleColor();
+            ImGui::PopStyleColor();
             ImGui::PopTextWrapPos();ImGui::PopFont();
         }
         if (showSkip) {
@@ -152,7 +181,7 @@ void RPSUI_CALL DialoguePanel::draw(const rpsui::api::framework::PanelDrawFrame*
             const auto p=ImGui::GetCursorScreenPos();
             const bool clicked=ImGui::InvisibleButton("Skip",{skipWidth,skipHeight});
             const bool hovered=inside && ImGui::IsItemHovered();
-            const auto look=rowLook(style,theme,hovered || skipHighlighted,true);
+            const auto look=rowLook(style,palette,hovered || skipHighlighted,true);
             box(draw,p,{p.x+skipWidth,p.y+skipHeight},look);
             const auto extent=ImGui::GetFont()->CalcTextSizeA(28.f,FLT_MAX,0,"Skip");
             draw->AddText(ImGui::GetFont(),28.f,{p.x+(skipWidth-extent.x)*.5f,p.y+(skipHeight-extent.y)*.5f},fade(look.ink),"Skip");
@@ -166,15 +195,15 @@ void RPSUI_CALL DialoguePanel::draw(const rpsui::api::framework::PanelDrawFrame*
             ImGui::SetCursorPosX(textInset);
             ImGui::PushFont(nullptr,ui::textSize(30));
             ImGui::PushTextWrapPos(io.DisplaySize.x-textInset);
-            ImGui::PushStyleColor(ImGuiCol_Text,ui::color(theme.textMuted));
+            ImGui::PushStyleColor(ImGuiCol_Text,vector(palette.muted));
             ImGui::TextUnformatted(value->spokenText.c_str());
             ImGui::PopStyleColor();ImGui::PopTextWrapPos();ImGui::PopFont();
         }
         if (pipBoy && (!value->name.empty() || showLine)) {
             const float bottom=ImGui::GetCursorScreenPos().y+4.f;
             draw->ChannelsSetCurrent(0);
-            box(draw,{0,headerTop},{io.DisplaySize.x,bottom},
-                {ui::packed(ui::color(theme.background,.82f)),0,0,theme.rounding,0.f});
+            box(draw,{0,headerTop},{io.DisplaySize.x,bottom},{packed(palette.plateTop),packed(palette.plateBottom),packed(palette.plateBorder),
+                0,packed(palette.sheen),palette.rounding,palette.borderWidth,palette.chamfer});
             draw->ChannelsMerge();
             ImGui::SetCursorScreenPos({0,bottom+8.f});
         }
@@ -201,7 +230,7 @@ void RPSUI_CALL DialoguePanel::draw(const rpsui::api::framework::PanelDrawFrame*
             // Keep the row gaze control moved to in view.
             if (highlighted && graphics.highlight!=highlight) ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);
             auto* rows=ImGui::GetWindowDrawList();
-            const auto look=rowLook(style,theme,hovered || highlighted,option.enabled);
+            const auto look=rowLook(style,palette,hovered || highlighted,option.enabled);
             box(rows,position,{position.x+width,position.y+height},look);
             rows->AddText(ImGui::GetFont(),ImGui::GetFontSize(),{position.x+textInset,position.y+6},fade(look.ink),
                 option.text.c_str(),nullptr,wrap);

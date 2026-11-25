@@ -5,10 +5,11 @@
 #include "Gaze.h"
 
 namespace dg {
-// How the panel looks. Pip-Boy: rounded rows in the RPS UI theme, the NPC's line above the
-// choices and the theme's soft highlight. Minimal: flat translucent rows and a solid
-// highlight, nothing else.
+// The panel's layout. Pip-Boy: separate rows, the NPC's line on a plate above the choices
+// and the soft highlight. Minimal: flat translucent rows and a solid highlight, nothing else.
 enum class PanelStyle : std::uint8_t {PipBoy=1,Minimal=2};
+// The panel's colours and finish, DragonGlass's own (src/DialogueTheme.h).
+enum class PanelTheme : std::uint8_t {NewVegas=1,Obsidian=2};
 // Where the panel lives. Npc: beside the NPC, placed once per conversation. Player: at
 // arm's reach in front of the player, catching up with turning and movement after a lag;
 // looking away never fades it.
@@ -30,6 +31,7 @@ struct PanelSettings {
     float followTurnDeadzoneDegrees{25.f};
     float followCatchUpSeconds{.4f};
     PanelStyle style{PanelStyle::PipBoy};
+    PanelTheme theme{PanelTheme::NewVegas};
     PanelAnchorMode anchor{PanelAnchorMode::Npc};
     [[nodiscard]] float panelWidthMeters() const noexcept {
         return anchor==PanelAnchorMode::Player?followWidthMeters:widthMeters;

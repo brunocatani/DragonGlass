@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "DialoguePanel.h"
 #include "DialogueStyle.h"
 #include <RPS_UI_Framework/ImGuiPanelHost.h>
@@ -99,7 +100,7 @@ int main() try {
     std::size_t lightPixels=0;
     for(unsigned y=0;y<desc.Height;++y) {
         const auto* row=static_cast<const std::uint8_t*>(mapped.pData)+y*mapped.RowPitch;
-        for(unsigned x=0;x<desc.Width;++x)if(row[x*4+1]>180 && row[x*4+1]>row[x*4]*1.3f)++lightPixels;
+        for(unsigned x=0;x<desc.Width;++x)if(std::max({row[x*4],row[x*4+1],row[x*4+2]})>100)++lightPixels;
     }
     context->Unmap(readback.Get(),0);
     require(lightPixels>1000,"panel text was not rendered");

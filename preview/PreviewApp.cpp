@@ -11,6 +11,7 @@ void App::command(unsigned value){
     else if(value==ShowControls)toggleControls();
     else if(value==RightHand)left_=false;else if(value==LeftHand)left_=true;
     else if(value==StylePipBoy)style(PanelStyle::PipBoy);else if(value==StyleMinimal)style(PanelStyle::Minimal);
+    else if(value==ThemeNewVegas)theme(PanelTheme::NewVegas);else if(value==ThemeObsidian)theme(PanelTheme::Obsidian);
     else if(value==GazeControl)gazeControl(!gaze_);
     else if(value==FinishReply)model_.finishReply();else if(value==Reset)model_.reset();
     constexpr float distances[]{2.f,2.9f,3.f,3.1f};
@@ -59,6 +60,9 @@ void App::draw(float width,float height){
     ImGui::Dummy({0,20});ImGui::TextDisabled("STYLE");
     if(ImGui::RadioButton("Pip-Boy",style_==PanelStyle::PipBoy))style(PanelStyle::PipBoy);
     ImGui::SameLine();if(ImGui::RadioButton("Minimal",style_==PanelStyle::Minimal))style(PanelStyle::Minimal);
+    ImGui::Dummy({0,20});ImGui::TextDisabled("THEME");
+    if(ImGui::RadioButton("New Vegas",theme_==PanelTheme::NewVegas))theme(PanelTheme::NewVegas);
+    ImGui::SameLine();if(ImGui::RadioButton("Obsidian",theme_==PanelTheme::Obsidian))theme(PanelTheme::Obsidian);
     ImGui::Dummy({0,20});{bool gaze=gaze_;if(ImGui::Checkbox("Gaze control",&gaze))gazeControl(gaze);}
     ImGui::TextDisabled("UP/DOWN stick, ENTER trigger");ImGui::TextDisabled("BACKSPACE grip (end)");
     ImGui::Dummy({0,20});ImGui::TextDisabled("POINTER HAND");

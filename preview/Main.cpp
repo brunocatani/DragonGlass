@@ -48,6 +48,7 @@ struct Window {
         AppendMenuW(view,MF_SEPARATOR,0,nullptr);AppendMenuW(view,MF_STRING,ShowControls,L"Show / hide preview controls");
         AppendMenuW(view,MF_STRING,RightHand,L"Right pointer hand");AppendMenuW(view,MF_STRING,LeftHand,L"Left pointer hand");
         AppendMenuW(view,MF_SEPARATOR,0,nullptr);AppendMenuW(view,MF_STRING,StylePipBoy,L"Pip-Boy style");AppendMenuW(view,MF_STRING,StyleMinimal,L"Minimal style");
+        AppendMenuW(view,MF_SEPARATOR,0,nullptr);AppendMenuW(view,MF_STRING,ThemeNewVegas,L"New Vegas theme");AppendMenuW(view,MF_STRING,ThemeObsidian,L"Obsidian theme");
         const auto look=CreatePopupMenu();
         AppendMenuW(look,MF_STRING,LookIris,L"Iris");AppendMenuW(look,MF_STRING,LookRowan,L"Rowan");AppendMenuW(look,MF_STRING,LookAway,L"Away from both");
         AppendMenuW(test,MF_POPUP,reinterpret_cast<UINT_PTR>(look),L"Look at");
@@ -159,7 +160,9 @@ void verify(Window& window,Gui& gui,const std::filesystem::path& output){
     require(model.focused()==1 && app.highlight(1)==0,"Looking at the panel did not start gaze control on the first choice");
     press(1);require(app.highlight(1)==1,"Stick down did not move the highlight");
     capture(L"06-gaze-highlight.png");
-    app.style(dg::PanelStyle::Minimal);capture(L"07-minimal.png");app.style(dg::PanelStyle::PipBoy);
+    app.style(dg::PanelStyle::Minimal);capture(L"07-minimal.png");
+    app.theme(dg::PanelTheme::Obsidian);capture(L"07-obsidian-minimal.png");app.style(dg::PanelStyle::PipBoy);
+    capture(L"07-obsidian.png");app.theme(dg::PanelTheme::NewVegas);
     press(2);require(model.selections()==2 && model.speaking()==1,"Trigger did not choose the highlighted response");
     capture(L"08-gaze-speaking.png");
     press(2);require(model.speaking()<0,"Trigger did not skip the spoken line");

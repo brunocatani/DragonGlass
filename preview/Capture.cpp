@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "Capture.h"
 #include "PreviewApp.h"
 #include <wincodec.h>
@@ -17,7 +18,7 @@ void savePng(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Texture2D* 
     for(unsigned y=0;y<desc.Height;++y){
         const auto* row=static_cast<const BYTE*>(map.pData)+y*map.RowPitch;auto* out=pixels.data()+y*desc.Width*4;
         for(unsigned x=0;x<desc.Width;++x){out[x*4]=row[x*4+2];out[x*4+1]=row[x*4+1];out[x*4+2]=row[x*4];out[x*4+3]=255;
-            if(row[x*4+1]>120 && row[x*4+1]>row[x*4]+25)++visibleText;
+            if(std::max({row[x*4],row[x*4+1],row[x*4+2]})>100)++visibleText;
         }
     }
     if(visibleText<100)throw std::runtime_error("Capture has no visible dialogue text");

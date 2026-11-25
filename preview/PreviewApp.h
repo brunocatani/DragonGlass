@@ -9,7 +9,7 @@
 #include <memory>
 
 namespace dg::preview {
-enum Command : unsigned {ViewIris=101,ViewRowan,ViewBoth,ShowControls,RightHand,LeftHand,StylePipBoy=111,StyleMinimal,
+enum Command : unsigned {ViewIris=101,ViewRowan,ViewBoth,ShowControls,RightHand,LeftHand,StylePipBoy=111,StyleMinimal,ThemeNewVegas,ThemeObsidian,
     FinishReply=201,Reset, IrisNear=301,IrisInside,IrisBoundary,IrisOutside,
     RowanNear=311,RowanInside,RowanBoundary,RowanOutside, LookIris=401,LookRowan,LookAway,GazeControl=411};
 struct Rect {
@@ -27,6 +27,7 @@ public:
     void toggleControls(){controls_=!controls_;}
     void command(unsigned value);
     void style(PanelStyle value){style_=value;for(auto& panel:panels_)panel.setStyle(value);}
+    void theme(PanelTheme value){theme_=value;for(auto& panel:panels_)panel.setTheme(value);}
     // Gaze control stands in with the keyboard: Up and Down for the stick, Enter for the
     // trigger, Backspace for the grip, on the panel of the NPC the player looks at.
     void gazeControl(bool value){gaze_=value;navigator_.reset();}
@@ -52,6 +53,7 @@ private:
     int display_{0},pressPanel_{-1},lastHover_{-1};
     float wheelDebt_{};
     PanelStyle style_{PanelStyle::PipBoy};
+    PanelTheme theme_{PanelTheme::NewVegas};
     bool gaze_{};
     GazeNavigator navigator_;
     std::array<int,2> highlight_{-1,-1};

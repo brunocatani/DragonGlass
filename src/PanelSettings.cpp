@@ -78,8 +78,13 @@ PanelSettings loadPanelSettings(const std::filesystem::path& path) {
         "when you turn or move, and looking away never hides it.",
         settings::Group::Player,settings::ValueType::Integer,"1"});
     definitions.push_back({"Panel","Style","03. Panel Look",
-        "1 = Pip-Boy: rounded rows in the RPS UI theme's colours, the NPC's line above your choices.\n"
+        "1 = Pip-Boy: separate rows, the NPC's line on a plate above your choices.\n"
         "2 = Minimal: flat translucent rows with a solid highlight, nothing else.",
+        settings::Group::Player,settings::ValueType::Integer,"1"});
+    definitions.push_back({"Panel","Theme","03. Panel Look",
+        "1 = New Vegas: amber text on dark brown, rounded rows.\n"
+        "2 = Obsidian: black volcanic glass with a violet depth, faceted corners and a gloss.\n"
+        "The text faces and size stay those of RPS UI Framework's theme.",
         settings::Group::Player,settings::ValueType::Integer,"1"});
     settings::Store store({directory,"DragonGlass",path.filename().string(),{},
         "## DragonGlass.toml - DragonGlass settings\n"
@@ -106,6 +111,9 @@ PanelSettings loadPanelSettings(const std::filesystem::path& path) {
     const auto& style=store.find("Panel","Style")->value;
     if (style=="1" || style=="2") result.style=static_cast<PanelStyle>(style[0]-'0');
     else spdlog::warn("Invalid Panel.Style={}; using 1 (Pip-Boy)",style);
+    const auto& theme=store.find("Panel","Theme")->value;
+    if (theme=="1" || theme=="2") result.theme=static_cast<PanelTheme>(theme[0]-'0');
+    else spdlog::warn("Invalid Panel.Theme={}; using 1 (New Vegas)",theme);
     const auto& anchor=store.find("Panel","Anchor")->value;
     if (anchor=="1" || anchor=="2") result.anchor=static_cast<PanelAnchorMode>(anchor[0]-'0');
     else spdlog::warn("Invalid Panel.Anchor={}; using 1 (NPC)",anchor);

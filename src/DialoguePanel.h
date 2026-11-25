@@ -39,6 +39,7 @@ public:
     // the pointer's hover replaces it while the pointer is on the panel.
     void setHighlight(int index) noexcept {highlight_.store(index,std::memory_order_release);}
     void setStyle(PanelStyle value) noexcept {style_.store(value,std::memory_order_release);}
+    void setTheme(PanelTheme value) noexcept {theme_.store(value,std::memory_order_release);}
 private:
     struct Graphics;
     std::unique_ptr<Graphics> graphics_;
@@ -50,5 +51,6 @@ private:
     std::atomic<float> opacity_{1.f};
     std::atomic<int> highlight_{-1};
     std::atomic<PanelStyle> style_{PanelStyle::PipBoy};
+    std::atomic<PanelTheme> theme_{PanelTheme::NewVegas};
 };
 }

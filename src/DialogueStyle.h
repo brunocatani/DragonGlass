@@ -3,9 +3,10 @@
 #include <imgui.h>
 
 namespace dg::ui {
-// The panel draws with the player's RPS UI theme. bindTheme makes the theme of
-// the running setup or draw callback current on the render thread; theme()
-// gives RPS UI's built-in theme outside a callback.
+// The panel's faces and text size come from the player's RPS UI theme; its colours are
+// DragonGlass's own (DialogueTheme.h). bindTheme makes the theme of the running setup or
+// draw callback current on the render thread; theme() gives RPS UI's built-in theme outside
+// a callback.
 void bindTheme(const rpsui::api::framework::Theme* value) noexcept;
 const rpsui::api::framework::Theme& theme() noexcept;
 // The dialogue's layout on top of the theme's style.

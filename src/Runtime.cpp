@@ -169,6 +169,7 @@ Entry* adopt(const native::Observation& observed) {
         .phase=observed.identity.phase,.stage=observed.stage};
     value->view=std::make_unique<DialoguePanel>();
     value->view->setStyle(s.panelSettings.style);
+    value->view->setTheme(s.panelSettings.theme);
     // A quest may replace SCEN while the same NPC exchange is still open.
     // Preserve its established placement across that native handoff.
     for (const auto& previous:s.entries) if (!previous->closing && previous->identity.actorId==observed.identity.actorId) {
