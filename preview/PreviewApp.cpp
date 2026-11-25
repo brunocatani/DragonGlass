@@ -40,13 +40,13 @@ void App::draw(float width,float height){
     const auto mouse=io.MousePos;const bool down=io.MouseDown[0];const float wheel=io.MouseWheel;
     ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({width,height});
     ImGui::PushStyleColor(ImGuiCol_WindowBg,ImVec4(.10f,.12f,.14f,1));
-    ImGui::Begin("DG Dialogue Preview",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoSavedSettings|
+    ImGui::Begin("DragonGlass Preview",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoSavedSettings|
         ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoScrollWithMouse|ImGuiWindowFlags_NoScrollbar);
     ImGui::PopStyleColor();
     constexpr float rail=270;
     if(controls_){
     ImGui::BeginChild("Controls",{rail,0},false);
-    ImGui::PushFont(nullptr,30);ImGui::TextUnformatted("DG DIALOGUE");ImGui::PopFont();
+    ImGui::PushFont(nullptr,30);ImGui::TextUnformatted("DRAGONGLASS");ImGui::PopFont();
     ImGui::TextDisabled("DESKTOP PREVIEW");ImGui::Spacing();ImGui::Separator();ImGui::Spacing();
     ImGui::TextDisabled("DISPLAY");
     if(ImGui::RadioButton("Both NPCs",display_==2))display_=2;

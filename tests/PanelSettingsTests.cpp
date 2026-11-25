@@ -12,7 +12,7 @@ int main(int argc,char** argv) try {
     require(argc==2,"Specify an isolated task-local fixture directory");
     const std::filesystem::path directory=argv[1];
     std::error_code ignored;std::filesystem::remove_all(directory,ignored);std::filesystem::create_directories(directory);
-    const auto path=directory/"DG_dialogue.toml";
+    const auto path=directory/"DragonGlass.toml";
     const auto defaults=dg::loadPanelSettings(path);
     require(defaults.pitchDegrees==10.f && defaults.sideOffsetMeters==1.f && defaults.widthMeters==1.14f &&
         defaults.leaveDistanceMeters==3.f && defaults.gazeAngleDegrees==20.f && defaults.style==dg::PanelStyle::PipBoy &&
@@ -31,15 +31,7 @@ int main(int argc,char** argv) try {
     require(settings.heightOffsetMeters==1.57f && settings.forwardOffsetMeters==0,"invalid geometry did not use bounded defaults");
     require(contents(path).find("# my note\nYawOffsetDegrees = -24.5")!=std::string::npos,"a player note was lost");
 
-    // The INI of earlier versions carries over once and is deleted.
-    std::filesystem::remove(path);
-    write(directory/"DG_dialogue.ini","; DG Dialogue settings. Restart the game after editing.\n[Dialogue]\nLeaveDistanceMeters=6.0\n"
-        "GazeAngleDegrees=20.0\n[Panel]\nPitchDegrees=+15\nWidthMeters=1.14\n");
-    const auto migrated=dg::loadPanelSettings(path);
-    require(!std::filesystem::exists(directory/"DG_dialogue.ini"),"the INI was not deleted");
-    require(migrated.leaveDistanceMeters==6.f && migrated.pitchDegrees==15.f && migrated.gazeAngleDegrees==20.f &&
-        migrated.widthMeters==1.14f,"INI values were not carried over");
     std::filesystem::remove_all(directory,ignored);
-    std::cout<<"TOML creation, placement settings, bounds, notes and INI migration passed\n";
+    std::cout<<"TOML creation, placement settings, bounds and notes passed\n";
     return 0;
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

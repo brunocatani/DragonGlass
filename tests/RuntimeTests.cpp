@@ -216,7 +216,7 @@ int main() try {
     framework::Api api;api.isFrameworkReady=&ready;api.submitPanelPresentation=&present;api.getPanelState=&get;
     focused_panel::Api focusedApi;focusedApi.registerPanel=&registerPanel;
     cooperation::Api cooperation;cooperation.unregisterPanelSafely=&retire;
-    framework::ConsumerRegistration consumer;strcpy_s(consumer.consumerId,"DGDialogue-test");strcpy_s(consumer.displayName,"Dialogue contract test");
+    framework::ConsumerRegistration consumer;strcpy_s(consumer.consumerId,"DragonGlass-test");strcpy_s(consumer.displayName,"Dialogue contract test");
     framework::ConsumerHandle owner;
     require(rpsui::FrameworkRuntime::get().registerConsumer(consumer,owner)==Result::Ok,"real framework consumer rejected");
     s.api=&api;s.focusedApi=&focusedApi;s.cooperation=&cooperation;s.owner=owner.ownerToken;s.loaded=true;

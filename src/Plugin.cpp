@@ -18,9 +18,9 @@ bool initializeLog() {
     const auto directory=std::filesystem::path(known)/"My Games"/"Fallout4VR"/"F4SE";
     CoTaskMemFree(known);
     std::filesystem::create_directories(directory);
-    auto sink=std::make_shared<spdlog::sinks::rotating_file_sink_mt>((directory/"DG_dialogue.log").string(),4*1024*1024,2,true);
+    auto sink=std::make_shared<spdlog::sinks::rotating_file_sink_mt>((directory/"DragonGlass.log").string(),4*1024*1024,2,true);
     loggingPool=std::make_shared<spdlog::details::thread_pool>(2048,1);
-    auto logger=std::make_shared<spdlog::async_logger>("DGDialogue",std::move(sink),loggingPool,
+    auto logger=std::make_shared<spdlog::async_logger>("DragonGlass",std::move(sink),loggingPool,
         spdlog::async_overflow_policy::overrun_oldest);
     logger->set_pattern("%Y-%m-%d %H:%M:%S.%e [%l] [%t] %v");
     logger->set_level(spdlog::level::info);logger->flush_on(spdlog::level::info);
@@ -49,8 +49,8 @@ void onMessage(F4SE::MessagingInterface::Message* message) noexcept {
                 if (FAILED(SHGetKnownFolderPath(FOLDERID_Documents,0,nullptr,&known)))
                     throw std::runtime_error("Documents known folder unavailable");
                 const std::unique_ptr<wchar_t,decltype(&CoTaskMemFree)> owned(known,&CoTaskMemFree);
-                const auto directory=std::filesystem::path(owned.get())/"My Games"/"Fallout4VR"/"Mods_Config"/"DG_dialogue";
-                const auto path=directory/"DG_dialogue.toml";
+                const auto directory=std::filesystem::path(owned.get())/"My Games"/"Fallout4VR"/"Mods_Config"/"DragonGlass";
+                const auto path=directory/"DragonGlass.toml";
                 const auto settings=dg::loadPanelSettings(path);
                 dg::configurePanel(settings);
                 spdlog::info("Dialogue settings loaded from {}; leave radius={}m",path.string(),settings.leaveDistanceMeters);
@@ -72,8 +72,8 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Query(
     try {
         if (!f4se || !info || f4se->IsEditor() || !REL::Module::IsVR() ||
             REL::Module::get().version()!=F4SE::RUNTIME_VR_1_2_72 || !initializeLog()) return false;
-        info->infoVersion=F4SE::PluginInfo::kVersion;info->name="DGDialogue";info->version=1;
-        spdlog::info("Query complete: Fallout4VR.exe 1.2.72; DG Dialogue 0.1.0; pid={}",GetCurrentProcessId());
+        info->infoVersion=F4SE::PluginInfo::kVersion;info->name="DragonGlass";info->version=1;
+        spdlog::info("Query complete: Fallout4VR.exe 1.2.72; DragonGlass 0.1.0; pid={}",GetCurrentProcessId());
         return true;
     } catch(...) {return false;}
 }

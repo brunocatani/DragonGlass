@@ -23,8 +23,7 @@ const char* category(std::string_view table) {
     if (table=="Dialogue") return "01. Conversation";
     return table=="Follow"?"04. Panel Following You":"02. Panel Placement";
 }
-// File order. Dialogue and Panel values keep their INI names, tables and ranges;
-// Follow is newer than the INI.
+// File order.
 constexpr std::array kOptions{
     Option{"Dialogue","LeaveDistanceMeters",&PanelSettings::leaveDistanceMeters,.5f,50.f,
         "Full leave beyond this NPC distance. Looking or pointing away inside only pauses.\nActivation never exceeds this radius."},
@@ -67,20 +66,11 @@ PanelSettings loadPanelSettings(const std::filesystem::path& path) {
     const auto directory=path.parent_path();
     std::filesystem::create_directories(directory);
     std::vector<settings::Definition> definitions;
-    std::vector<std::string> oldDefaults; // Owns the text the old keys view.
-    std::vector<settings::LegacyKey> legacy;
-    oldDefaults.reserve(kOptions.size());
     for (const auto& option:kOptions) {
         const auto value=defaults.*option.value;
         definitions.push_back({option.table,option.key,category(option.table),
             std::format("{}\nRange: {} to {}.",option.help,text(option.low),text(option.high)),
             settings::Group::Player,settings::ValueType::Float,canonical(value)});
-        if (std::string_view(option.table)=="Follow") continue;
-        // The INI used the same names in the same sections, with these defaults.
-        settings::LegacyKey key{};
-        key.oldKey=option.key;key.table=option.table;key.key=option.key;key.oldSection=option.table;
-        key.oldDefault=oldDefaults.emplace_back(canonical(value));
-        legacy.push_back(key);
     }
     definitions.push_back({"Panel","Anchor","02. Panel Placement",
         "1 = NPC: the panel stands beside the NPC, placed once per conversation (the offsets above).\n"
@@ -91,13 +81,13 @@ PanelSettings loadPanelSettings(const std::filesystem::path& path) {
         "1 = Pip-Boy: rounded rows in the RPS UI theme's colours, the NPC's line above your choices.\n"
         "2 = Minimal: flat translucent rows with a solid highlight, nothing else.",
         settings::Group::Player,settings::ValueType::Integer,"1"});
-    settings::Store store({directory,"DG Dialogue",path.filename().string(),{},
-        "## DG_dialogue.toml - DG Dialogue settings\n"
+    settings::Store store({directory,"DragonGlass",path.filename().string(),{},
+        "## DragonGlass.toml - DragonGlass settings\n"
         "## Restart the game after editing. Offsets and width are in game-world meters; angles are in degrees.\n"
         "## Panel Anchor chooses whether the panel stands beside the NPC or follows you.\n"
         "## Each option has its help above it. When the mod starts it adds new options with their defaults and\n"
         "## rewrites its help lines (##). Your own notes are kept when they start with a single # above an option.\n",{}},
-        std::move(definitions),{{directory/"DG_dialogue.ini"},legacy});
+        std::move(definitions));
     store.load(true);
     for (const auto& notice:store.notices()) spdlog::info("{}",notice);
     for (const auto& message:store.messages()) spdlog::warn("{}",message);

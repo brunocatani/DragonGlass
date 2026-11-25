@@ -35,8 +35,7 @@ struct PanelSettings {
         return anchor==PanelAnchorMode::Player?followWidthMeters:widthMeters;
     }
 };
-// Startup-only I/O: DG_dialogue.toml at path through RPS Framework's settings
-// store, created when missing and organized; DG_dialogue.ini beside it is
-// migrated once and deleted. A value outside its range uses its default.
+// Startup-only I/O: DragonGlass.toml at path through RPS Framework's settings
+// store, created when missing and organized. A value outside its range uses its default.
 PanelSettings loadPanelSettings(const std::filesystem::path& path);
 }

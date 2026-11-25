@@ -185,7 +185,7 @@ Entry* adopt(const native::Observation& observed) {
         }
     }
     rpsui::api::framework::PanelRegistration registration;
-    std::snprintf(registration.panelId,sizeof(registration.panelId),"DGDialogue_%llu",value->conversation.id);
+    std::snprintf(registration.panelId,sizeof(registration.panelId),"DragonGlass_%llu",value->conversation.id);
     std::snprintf(registration.displayName,sizeof(registration.displayName),"Dialogue %08X",observed.identity.actorId);
     value->view->describe(registration);
     registration.defaultPhysicalWidth=s.panelSettings.panelWidthMeters()*unitsPerMeter;
@@ -605,7 +605,7 @@ bool startRuntime() {
     if (rpsui::api::acquire(query,s.api)!=rpsui::api::Result::Ok || rpsui::api::acquire(query,s.focusedApi)!=rpsui::api::Result::Ok ||
         rpsui::api::acquire(query,s.cooperation)!=rpsui::api::Result::Ok || rpsui::api::acquire(query,s.input)!=rpsui::api::Result::Ok) return false;
     rpsui::api::framework::ConsumerRegistration registration;
-    strcpy_s(registration.consumerId,"DGDialogue");strcpy_s(registration.displayName,"DG Dialogue");
+    strcpy_s(registration.consumerId,"DragonGlass");strcpy_s(registration.displayName,"DragonGlass");
     rpsui::api::framework::ConsumerHandle owner;
     if (s.api->registerConsumer(&registration,&owner)!=rpsui::api::Result::Ok) return false;
     s.owner=owner.ownerToken;s.subscription=s.input->subscribe(&onFrame,nullptr);

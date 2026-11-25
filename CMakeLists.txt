@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 4.2)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STRING "")
-project(DGDialogue VERSION 0.1.0 LANGUAGES CXX)
+project(DragonGlass VERSION 0.1.0 LANGUAGES CXX)
 if(PROJECT_SOURCE_DIR STREQUAL PROJECT_BINARY_DIR)
   message(FATAL_ERROR "Use an out-of-source build")
 endif()
@@ -16,7 +16,7 @@ set(F4SE_SUPPORT_XBYAK ON CACHE BOOL "" FORCE)
 set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${COMMON_LIB_F4VR_PATH}" CommonLibF4 EXCLUDE_FROM_ALL)
 find_package(spdlog CONFIG REQUIRED)
-# RPS Framework's staged package: DG_dialogue.toml (RPS::Settings) and its runtime headers.
+# RPS Framework's staged package: DragonGlass.toml (RPS::Settings) and its runtime headers.
 set(RPSFramework_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../PROJECT_ROCK_V2/my_frameworks_and_sdks/RPS_Framework/build-fast/stage/lib/cmake/RPSFramework" CACHE PATH "RPS Framework staged package")
 find_package(RPSFramework CONFIG REQUIRED)
 add_library(DGNative STATIC src/NativeDialogue.cpp)
@@ -53,18 +53,17 @@ target_compile_features(DGSettings PUBLIC cxx_std_23)
 target_compile_definitions(DGSettings PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(DGSettings PRIVATE /MP /utf-8 /W4)
 target_link_libraries(DGSettings PUBLIC RPS::Settings spdlog::spdlog)
-add_library(DGDialogue SHARED src/Plugin.cpp src/Runtime.cpp src/XdiFramework.cpp)
-set_target_properties(DGDialogue PROPERTIES OUTPUT_NAME DG_dialogue)
-target_link_libraries(DGDialogue PRIVATE DGNative DGPanel DGSettings)
-target_compile_features(DGDialogue PRIVATE cxx_std_23)
-target_compile_options(DGDialogue PRIVATE /MP /utf-8 /W4 /wd4715 /Zi)
-target_precompile_headers(DGDialogue PRIVATE src/PCH.h)
-target_link_options(DGDialogue PRIVATE /DEBUG:FULL)
+add_library(DragonGlass SHARED src/Plugin.cpp src/Runtime.cpp src/XdiFramework.cpp)
+target_link_libraries(DragonGlass PRIVATE DGNative DGPanel DGSettings)
+target_compile_features(DragonGlass PRIVATE cxx_std_23)
+target_compile_options(DragonGlass PRIVATE /MP /utf-8 /W4 /wd4715 /Zi)
+target_precompile_headers(DragonGlass PRIVATE src/PCH.h)
+target_link_options(DragonGlass PRIVATE /DEBUG:FULL)
 if(DEFINED COPY_PLUGIN_BASE_PATH AND NOT COPY_PLUGIN_BASE_PATH STREQUAL "")
-  add_custom_command(TARGET DGDialogue POST_BUILD
+  add_custom_command(TARGET DragonGlass POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${COPY_PLUGIN_BASE_PATH}/F4SE/Plugins"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:DGDialogue>" "${COPY_PLUGIN_BASE_PATH}/F4SE/Plugins/"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_PDB_FILE:DGDialogue>" "${COPY_PLUGIN_BASE_PATH}/F4SE/Plugins/"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:DragonGlass>" "${COPY_PLUGIN_BASE_PATH}/F4SE/Plugins/"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_PDB_FILE:DragonGlass>" "${COPY_PLUGIN_BASE_PATH}/F4SE/Plugins/"
     # data/mod: the XDI framework's game data (XDI.esm, built from data/plugin-source,
     # and Scripts/XDI.pex, compiled from data/script-source).
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/data/mod" "${COPY_PLUGIN_BASE_PATH}")
@@ -74,15 +73,15 @@ add_executable(DGConversationStateTests tests/ConversationStateTests.cpp)
 target_include_directories(DGConversationStateTests PRIVATE src)
 target_compile_features(DGConversationStateTests PRIVATE cxx_std_23)
 target_compile_options(DGConversationStateTests PRIVATE /W4 /utf-8)
-add_test(NAME DGDialogue.ConversationState COMMAND DGConversationStateTests)
+add_test(NAME DragonGlass.ConversationState COMMAND DGConversationStateTests)
 add_executable(DGGazeControlTests tests/GazeControlTests.cpp)
 target_include_directories(DGGazeControlTests PRIVATE src)
 target_compile_features(DGGazeControlTests PRIVATE cxx_std_23)
 target_compile_options(DGGazeControlTests PRIVATE /W4 /utf-8)
-add_test(NAME DGDialogue.GazeControl COMMAND DGGazeControlTests)
+add_test(NAME DragonGlass.GazeControl COMMAND DGGazeControlTests)
 add_executable(DGPanelSettingsTests tests/PanelSettingsTests.cpp)
 target_link_libraries(DGPanelSettingsTests PRIVATE DGSettings)
-add_test(NAME DGDialogue.PanelSettings COMMAND DGPanelSettingsTests "${PROJECT_SOURCE_DIR}/local/settings-check")
+add_test(NAME DragonGlass.PanelSettings COMMAND DGPanelSettingsTests "${PROJECT_SOURCE_DIR}/local/settings-check")
 # Validate the consumer's actual registration and pose against the owning
 # framework implementation. An always-successful provider fake hid the 400px
 # texture rejection; engine/input acquisition alone remains isolated below.
@@ -99,21 +98,21 @@ target_compile_options(DGRuntimeTests PRIVATE /MP /utf-8 /W4 /wd4715)
 target_compile_definitions(DGRuntimeTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_precompile_headers(DGRuntimeTests PRIVATE src/PCH.h)
 target_link_libraries(DGRuntimeTests PRIVATE CommonLibF4::CommonLibF4 spdlog::spdlog shell32 version bcrypt)
-add_test(NAME DGDialogue.Runtime COMMAND DGRuntimeTests)
+add_test(NAME DragonGlass.Runtime COMMAND DGRuntimeTests)
 add_executable(DGPanelRenderTests tests/PanelRenderTests.cpp)
 target_include_directories(DGPanelRenderTests PRIVATE src "${RPS_UI_INCLUDE_DIR}")
 target_compile_features(DGPanelRenderTests PRIVATE cxx_std_23)
 target_compile_options(DGPanelRenderTests PRIVATE /MP /utf-8 /W4 /wd4715)
 target_link_libraries(DGPanelRenderTests PRIVATE DGPanel DGLocalPanelHost)
-add_test(NAME DGDialogue.PanelRender COMMAND DGPanelRenderTests)
-add_executable(DGDialoguePreview WIN32 preview/Main.cpp preview/PreviewApp.cpp preview/PreviewModel.cpp
+add_test(NAME DragonGlass.PanelRender COMMAND DGPanelRenderTests)
+add_executable(DragonGlassPreview WIN32 preview/Main.cpp preview/PreviewApp.cpp preview/PreviewModel.cpp
   preview/Capture.cpp "${IMGUI_DIR}/backends/imgui_impl_win32.cpp")
-target_compile_definitions(DGDialoguePreview PRIVATE UNICODE _UNICODE)
-target_compile_options(DGDialoguePreview PRIVATE /MP /utf-8 /W4)
-target_link_libraries(DGDialoguePreview PRIVATE DGPanel DGLocalPanelHost shell32 windowscodecs ole32)
-add_custom_command(TARGET DGDialoguePreview POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:DGDialoguePreview>" "${PROJECT_SOURCE_DIR}/DGDialoguePreview.exe")
-add_test(NAME DGDialogue.DesktopPreview COMMAND DGDialoguePreview --verify "${PROJECT_SOURCE_DIR}/local/preview-check")
+target_compile_definitions(DragonGlassPreview PRIVATE UNICODE _UNICODE)
+target_compile_options(DragonGlassPreview PRIVATE /MP /utf-8 /W4)
+target_link_libraries(DragonGlassPreview PRIVATE DGPanel DGLocalPanelHost shell32 windowscodecs ole32)
+add_custom_command(TARGET DragonGlassPreview POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:DragonGlassPreview>" "${PROJECT_SOURCE_DIR}/DragonGlassPreview.exe")
+add_test(NAME DragonGlass.DesktopPreview COMMAND DragonGlassPreview --verify "${PROJECT_SOURCE_DIR}/local/preview-check")
 
 # Tests share build-fast but stay out of the default build, so building and deploying the
 # plugin never compiles them. Build them with `--target build_tests`, then run ctest.

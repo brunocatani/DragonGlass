@@ -35,11 +35,11 @@ struct Window {
         return DefWindowProcW(handle,message,wparam,lparam);
     }
     Window(HINSTANCE module,bool verify):instance(module){
-        WNDCLASSW wc{};wc.lpfnWndProc=procedure;wc.hInstance=instance;wc.lpszClassName=L"DGDialoguePreview";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+        WNDCLASSW wc{};wc.lpfnWndProc=procedure;wc.hInstance=instance;wc.lpszClassName=L"DragonGlassPreview";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         if(!RegisterClassW(&wc))throw std::runtime_error("Preview window registration failed");
         try {
         RECT rect{0,0,verify?1680:1280,verify?1000:640};AdjustWindowRect(&rect,WS_OVERLAPPEDWINDOW,TRUE);
-        handle=CreateWindowW(wc.lpszClassName,L"DG Dialogue Preview",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,
+        handle=CreateWindowW(wc.lpszClassName,L"DragonGlass Preview",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,
             rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,instance,this);
         if(!handle)throw std::runtime_error("Preview window creation failed");
         using namespace dg::preview;
@@ -69,7 +69,7 @@ struct Window {
         resize();
         }catch(...){if(handle){DestroyWindow(handle);handle=nullptr;}UnregisterClassW(wc.lpszClassName,instance);throw;}
     }
-    ~Window(){if(handle)DestroyWindow(handle);UnregisterClassW(L"DGDialoguePreview",instance);}
+    ~Window(){if(handle)DestroyWindow(handle);UnregisterClassW(L"DragonGlassPreview",instance);}
     void resize(){
         if(!width || !height)return;
         context->OMSetRenderTargets(0,nullptr,nullptr);target.Reset();
@@ -175,7 +175,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(!args)throw std::runtime_error("Preview arguments unavailable");
         struct Arguments {wchar_t** values;~Arguments(){LocalFree(values);}} arguments{args};
         if(count==3 && std::wstring_view(args[1])==L"--verify"){testing=true;output=args[2];}
-        else if(count!=1)throw std::runtime_error("Usage: DGDialoguePreview.exe [--verify <output directory>]");
+        else if(count!=1)throw std::runtime_error("Usage: DragonGlassPreview.exe [--verify <output directory>]");
         ImGui_ImplWin32_EnableDpiAwareness();Window window(instance,testing);Gui gui(window);
         if(testing){verify(window,gui,output);return 0;}
         {
@@ -194,7 +194,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         return 0;
     }catch(const std::exception& error){
         if(testing){std::ofstream(output/L"failure.txt")<<error.what();std::cerr<<error.what()<<'\n';}
-        else MessageBoxA(nullptr,error.what(),"DG Dialogue Preview",MB_OK|MB_ICONERROR);
+        else MessageBoxA(nullptr,error.what(),"DragonGlass Preview",MB_OK|MB_ICONERROR);
         return 1;
     }
 }

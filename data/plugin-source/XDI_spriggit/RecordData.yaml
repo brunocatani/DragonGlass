@@ -8,8 +8,8 @@ ModHeader:
   - Master
   Stats:
     Version: 0.95
-  Author: DG Dialogue
-  Description: XDI framework forms provided by DG Dialogue for mods built on XDI.
+  Author: DragonGlass
+  Description: XDI framework forms provided by DragonGlass for mods built on XDI.
   MasterReferences:
   - Master: Fallout4.esm
     FileSize: 0

@@ -1,5 +1,5 @@
 Scriptname XDI extends ScriptObject Native Hidden
-{XDI framework functions, implemented by DG Dialogue.}
+{XDI framework functions, implemented by DragonGlass.}
 
 Struct SceneLink
     Scene targetScene
