@@ -65,7 +65,7 @@ if(DEFINED COPY_PLUGIN_BASE_PATH AND NOT COPY_PLUGIN_BASE_PATH STREQUAL "")
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:DragonGlass>" "${COPY_PLUGIN_BASE_PATH}/F4SE/Plugins/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_PDB_FILE:DragonGlass>" "${COPY_PLUGIN_BASE_PATH}/F4SE/Plugins/"
     # data/mod: the XDI framework's game data (XDI.esm, built from data/plugin-source,
-    # and Scripts/XDI.pex, compiled from data/script-source).
+    # and Scripts/XDI.pex, compiled from data/script-source), and DragonGlass's Mods Config page.
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/data/mod" "${COPY_PLUGIN_BASE_PATH}")
 endif()
 enable_testing()

@@ -1,0 +1,487 @@
+{
+  "minSchemaVersion": 1,
+  "modName": "DragonGlass",
+  "displayName": "DragonGlass",
+  "help": "NPC conversations on a panel beside the NPC or in front of you, chosen with the pointer.",
+  "category": "Interface",
+  "specVersion": 1,
+  "f4sePluginRequirements": [
+    "DragonGlass"
+  ],
+  "files": {
+    "config": {
+      "format": "toml",
+      "root": "myGames",
+      "path": "Mods_Config/DragonGlass/DragonGlass.toml"
+    }
+  },
+  "defaultFile": "config",
+  "applies": "restart",
+  "content": [
+    {
+      "type": "text",
+      "text": "DragonGlass reads its settings as the game starts: a saved change applies after a restart."
+    }
+  ],
+  "pages": [
+    {
+      "pageDisplayName": "Conversation",
+      "id": "conversation",
+      "help": "When a conversation starts and ends.",
+      "content": [
+        {
+          "type": "slider",
+          "valueType": "float",
+          "text": "Leave Distance",
+          "help": "The conversation ends when you are further than this from the NPC. Looking or pointing away inside it only pauses it. A conversation never starts further away.",
+          "default": 3.0,
+          "valueOptions": {
+            "min": 0.5,
+            "max": 50.0,
+            "step": 0.1
+          },
+          "display": {
+            "unit": "m"
+          },
+          "storage": {
+            "path": [
+              "Dialogue",
+              "LeaveDistanceMeters"
+            ]
+          }
+        },
+        {
+          "type": "slider",
+          "valueType": "float",
+          "text": "Gaze Angle",
+          "help": "One conversation at a time: the closest NPC within this many degrees of where you look.",
+          "default": 20.0,
+          "valueOptions": {
+            "min": 5.0,
+            "max": 60.0,
+            "step": 1.0
+          },
+          "display": {
+            "unit": "°"
+          },
+          "storage": {
+            "path": [
+              "Dialogue",
+              "GazeAngleDegrees"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "Panel Placement",
+      "id": "placement",
+      "help": "Where the panel stands: beside the NPC, or in front of you.",
+      "content": [
+        {
+          "type": "dropdown",
+          "valueType": "int",
+          "id": "anchor",
+          "text": "Panel Anchor",
+          "help": "Where the panel stands.",
+          "default": 1,
+          "valueOptions": {
+            "options": [
+              {
+                "value": 1,
+                "text": "NPC",
+                "help": "Beside the NPC, placed once each conversation."
+              },
+              {
+                "value": 2,
+                "text": "Player",
+                "help": "At arm's reach in front of you. It catches up after a lag when you turn or move, and looking away never hides it."
+              }
+            ]
+          },
+          "storage": {
+            "path": [
+              "Panel",
+              "Anchor"
+            ]
+          }
+        },
+        {
+          "type": "section",
+          "text": "Beside the NPC",
+          "content": [
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Side",
+              "help": "Positive is to the NPC's right as you see it when the conversation opens.",
+              "default": 1.0,
+              "valueOptions": {
+                "min": -3.0,
+                "max": 3.0,
+                "step": 0.01
+              },
+              "display": {
+                "unit": "m"
+              },
+              "storage": {
+                "path": [
+                  "Panel",
+                  "SideOffsetMeters"
+                ]
+              },
+              "enabledWhen": {
+                "setting": "anchor",
+                "equals": 1
+              }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Forward",
+              "help": "Positive brings the panel toward where you stood when the conversation opened.",
+              "default": 0.0,
+              "valueOptions": {
+                "min": -3.0,
+                "max": 3.0,
+                "step": 0.01
+              },
+              "display": {
+                "unit": "m"
+              },
+              "storage": {
+                "path": [
+                  "Panel",
+                  "ForwardOffsetMeters"
+                ]
+              },
+              "enabledWhen": {
+                "setting": "anchor",
+                "equals": 1
+              }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Height",
+              "help": "The panel's center above the NPC's feet.",
+              "default": 1.57,
+              "valueOptions": {
+                "min": 0.0,
+                "max": 3.0,
+                "step": 0.01
+              },
+              "display": {
+                "unit": "m"
+              },
+              "storage": {
+                "path": [
+                  "Panel",
+                  "HeightOffsetMeters"
+                ]
+              },
+              "enabledWhen": {
+                "setting": "anchor",
+                "equals": 1
+              }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Width",
+              "help": "The panel's width; its height follows its shape.",
+              "default": 1.14,
+              "valueOptions": {
+                "min": 0.3,
+                "max": 3.0,
+                "step": 0.01
+              },
+              "display": {
+                "unit": "m"
+              },
+              "storage": {
+                "path": [
+                  "Panel",
+                  "WidthMeters"
+                ]
+              },
+              "enabledWhen": {
+                "setting": "anchor",
+                "equals": 1
+              }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Yaw",
+              "help": "Added to the panel facing you. Positive turns its front toward its right.",
+              "default": 0.0,
+              "valueOptions": {
+                "min": -180.0,
+                "max": 180.0,
+                "step": 1.0
+              },
+              "display": {
+                "unit": "°"
+              },
+              "storage": {
+                "path": [
+                  "Panel",
+                  "YawOffsetDegrees"
+                ]
+              },
+              "enabledWhen": {
+                "setting": "anchor",
+                "equals": 1
+              }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Pitch",
+              "help": "Positive tilts the top away, aiming the front upward.",
+              "default": 10.0,
+              "valueOptions": {
+                "min": -80.0,
+                "max": 80.0,
+                "step": 1.0
+              },
+              "display": {
+                "unit": "°"
+              },
+              "storage": {
+                "path": [
+                  "Panel",
+                  "PitchDegrees"
+                ]
+              },
+              "enabledWhen": {
+                "setting": "anchor",
+                "equals": 1
+              }
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": "Following you",
+          "content": [
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Distance",
+              "help": "How far in front of your eyes the panel sits.",
+              "default": 0.55,
+              "valueOptions": {
+                "min": 0.2,
+                "max": 1.5,
+                "step": 0.01
+              },
+              "display": {
+                "unit": "m"
+              },
+              "storage": {
+                "path": [
+                  "Follow",
+                  "DistanceMeters"
+                ]
+              },
+              "enabledWhen": {
+                "setting": "anchor",
+                "equals": 2
+              }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Side",
+              "help": "Positive moves the panel to your right.",
+              "default": 0.0,
+              "valueOptions": {
+                "min": -1.0,
+                "max": 1.0,
+                "step": 0.01
+              },
+              "display": {
+                "unit": "m"
+              },
+              "storage": {
+                "path": [
+                  "Follow",
+                  "SideOffsetMeters"
+                ]
+              },
+              "enabledWhen": {
+                "setting": "anchor",
+                "equals": 2
+              }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Height",
+              "help": "The panel's center from your eyes; negative is below. Below eye level keeps your view free; aiming your head at the panel gives it gaze control.",
+              "default": -0.25,
+              "valueOptions": {
+                "min": -1.0,
+                "max": 0.5,
+                "step": 0.01
+              },
+              "display": {
+                "unit": "m"
+              },
+              "storage": {
+                "path": [
+                  "Follow",
+                  "HeightOffsetMeters"
+                ]
+              },
+              "enabledWhen": {
+                "setting": "anchor",
+                "equals": 2
+              }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Width",
+              "help": "The panel's width; its height follows its shape.",
+              "default": 0.6,
+              "valueOptions": {
+                "min": 0.2,
+                "max": 1.5,
+                "step": 0.01
+              },
+              "display": {
+                "unit": "m"
+              },
+              "storage": {
+                "path": [
+                  "Follow",
+                  "WidthMeters"
+                ]
+              },
+              "enabledWhen": {
+                "setting": "anchor",
+                "equals": 2
+              }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Turn Deadzone",
+              "help": "How far you can turn away from the panel before it follows.",
+              "default": 25.0,
+              "valueOptions": {
+                "min": 0.0,
+                "max": 90.0,
+                "step": 1.0
+              },
+              "display": {
+                "unit": "°"
+              },
+              "storage": {
+                "path": [
+                  "Follow",
+                  "TurnDeadzoneDegrees"
+                ]
+              },
+              "enabledWhen": {
+                "setting": "anchor",
+                "equals": 2
+              }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Catch-up Time",
+              "help": "How long the panel takes to catch up once it follows; longer is slower and smoother.",
+              "default": 0.4,
+              "valueOptions": {
+                "min": 0.05,
+                "max": 3.0,
+                "step": 0.05
+              },
+              "display": {
+                "unit": "s"
+              },
+              "storage": {
+                "path": [
+                  "Follow",
+                  "CatchUpSeconds"
+                ]
+              },
+              "enabledWhen": {
+                "setting": "anchor",
+                "equals": 2
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "Panel Look",
+      "id": "look",
+      "help": "The panel's theme and style. The text faces and size are RPS UI Framework's theme.",
+      "content": [
+        {
+          "type": "dropdown",
+          "valueType": "int",
+          "id": "theme",
+          "text": "Theme",
+          "help": "The panel's colors and shape.",
+          "default": 1,
+          "valueOptions": {
+            "options": [
+              {
+                "value": 1,
+                "text": "New Vegas",
+                "help": "Amber text on dark brown, rounded rows."
+              },
+              {
+                "value": 2,
+                "text": "Obsidian",
+                "help": "Black volcanic glass with a violet depth, faceted corners and a gloss."
+              }
+            ]
+          },
+          "storage": {
+            "path": [
+              "Panel",
+              "Theme"
+            ]
+          }
+        },
+        {
+          "type": "dropdown",
+          "valueType": "int",
+          "id": "style",
+          "text": "Style",
+          "help": "How the rows are drawn.",
+          "default": 1,
+          "valueOptions": {
+            "options": [
+              {
+                "value": 1,
+                "text": "Pip-Boy",
+                "help": "Separate rows, the NPC's line on a plate above your choices."
+              },
+              {
+                "value": 2,
+                "text": "Minimal",
+                "help": "Flat translucent rows with a solid highlight, nothing else."
+              }
+            ]
+          },
+          "storage": {
+            "path": [
+              "Panel",
+              "Style"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
