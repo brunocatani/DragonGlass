@@ -9,6 +9,7 @@
 #include <RPS_UI_Framework/Cooperation.h>
 #include <RPS_UI_Framework/FocusedPanel.h>
 #include <RPS_UI_Framework/Input.h>
+#include <RPS/Runtime/SavedForm.h>
 
 namespace dg {
 namespace {
@@ -647,36 +648,76 @@ void beforeSave() noexcept {
     state().saving=true;
 }
 void afterSave() noexcept {state().saving=false;}
+// Session record (0x53444744) version 2: a u32 count, then per session the actor and scene as
+// saved forms (plugin and local ID) followed by SavedSession as version 1
+// stored it (its own actor and scene fields hold the saving session's IDs).
+// Version 1 held SavedSession alone, its IDs resolved through F4SE.
+constexpr std::uint32_t sessionRecord=0x53444744,sessionVersion=2,rawSessionVersion=1;
+namespace saved_forms=RPS::Runtime::SavedForms;
+using SavedFormDirectory=saved_forms::EngineFormDirectory<RE::TESDataHandler,RE::TESForm>;
 void save(const F4SE::SerializationInterface* stream) {
-    if (!stream || !stream->OpenRecord(0x53444744,1)) return;
+    auto* handler=RE::TESDataHandler::GetSingleton();
+    if (!stream || !handler || !stream->OpenRecord(sessionRecord,sessionVersion)) return;
+    const SavedFormDirectory directory{*handler};
+    const auto write=[&](const void* data,std::uint32_t bytes){return stream->WriteRecordData(data,bytes);};
+    const auto form=[&](std::uint32_t id){
+        auto saved=saved_forms::save(id,directory);
+        if (!saved) spdlog::warn("Session form {:08X} names no loaded plugin; saved as none",id);
+        return saved.value_or(saved_forms::SavedForm{});
+    };
     auto& s=state();
     std::scoped_lock lock(s.persistenceMutex);
     const auto count=s.persistedCount;
     if (!stream->WriteRecordData(&count,sizeof(count))) return;
     for (std::uint32_t index=0;index<count;++index) {
         const auto& record=s.persisted[index];
-        if (!stream->WriteRecordData(&record,sizeof(record))) return;
+        if (!saved_forms::write(form(record.actor),write) || !saved_forms::write(form(record.scene),write) ||
+            !stream->WriteRecordData(&record,sizeof(record))) return;
     }
+    spdlog::info("Saved {} dialogue sessions (version {})",count,sessionVersion);
 }
 void load(const F4SE::SerializationInterface* stream) {
     auto& s=state();std::scoped_lock lock(s.persistenceMutex);s.restore.clear();s.persistedCount=0;
     if (!stream) return;
+    auto* handler=RE::TESDataHandler::GetSingleton();
     std::uint32_t type{},version{},length{};
     while (stream->GetNextRecordInfo(type,version,length)) {
-        if (type!=0x53444744 || version!=1) continue;
-        std::uint32_t count{};
-        if (length<sizeof(count) || stream->ReadRecordData(&count,sizeof(count))!=sizeof(count) ||
-            count>capacity || length!=sizeof(count)+count*sizeof(SavedSession)) continue;
+        if (type!=sessionRecord || (version!=rawSessionVersion && version!=sessionVersion)) continue;
+        const bool savedForms=version==sessionVersion;
+        if (savedForms && !handler) continue;
+        std::uint32_t count{},remaining=length;
+        if (length<sizeof(count) || stream->ReadRecordData(&count,sizeof(count))!=sizeof(count) || count>capacity ||
+            (!savedForms && length!=sizeof(count)+count*sizeof(SavedSession))) continue;
+        remaining-=sizeof(count);
+        const auto read=[&](void* data,std::uint32_t bytes){return stream->ReadRecordData(data,bytes);};
+        std::size_t dropped{};
         for (std::uint32_t index=0;index<count;++index) {
             SavedSession record;
-            if (stream->ReadRecordData(&record,sizeof(record))!=sizeof(record)) {s.restore.clear();return;}
-            const auto actor=stream->ResolveFormID(record.actor),scene=stream->ResolveFormID(record.scene);
+            std::optional<std::uint32_t> actor,scene;
+            if (savedForms) {
+                const auto savedActor=saved_forms::read(read,remaining);
+                const auto savedScene=savedActor?saved_forms::read(read,remaining):std::nullopt;
+                if (!savedScene || remaining<sizeof(record) || stream->ReadRecordData(&record,sizeof(record))!=sizeof(record)) {s.restore.clear();return;}
+                remaining-=sizeof(record);
+                const SavedFormDirectory directory{*handler};
+                const auto resolvedActor=saved_forms::resolve(*savedActor,directory),resolvedScene=saved_forms::resolve(*savedScene,directory);
+                if (resolvedActor) actor=resolvedActor.formID;
+                if (resolvedScene) scene=resolvedScene.formID;
+                if ((!actor || !scene) && dropped++<8) {
+                    const auto& lost=actor?*savedScene:*savedActor;
+                    spdlog::info("Dialogue session dropped: {} {:06X} {}",lost.file,lost.id,saved_forms::statusName((actor?resolvedScene:resolvedActor).status));
+                }
+            } else {
+                if (stream->ReadRecordData(&record,sizeof(record))!=sizeof(record)) {s.restore.clear();return;}
+                actor=stream->ResolveFormID(record.actor);scene=stream->ResolveFormID(record.scene);
+            }
             if (record.phase<0 || record.paused>1 || !actor || !scene) continue;
             if (s.restore.size()>=capacity || std::any_of(s.restore.begin(),s.restore.end(),
                 [&](const SavedSession& saved){return saved.scene==*scene;})) continue;
             record.actor=*actor;record.scene=*scene;s.restore.push_back(record);
             if (record.paused) native::setOwnedPause(*scene,true);
         }
+        spdlog::info("Loaded {} dialogue sessions (version {})",s.restore.size(),version);
     }
 }
 }
