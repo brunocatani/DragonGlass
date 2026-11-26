@@ -16,11 +16,11 @@
     }
   },
   "defaultFile": "config",
-  "applies": "restart",
+  "applies": "live",
   "content": [
     {
       "type": "text",
-      "text": "DragonGlass reads its settings as the game starts: a saved change applies after a restart."
+      "text": "Each change shows on an open conversation panel as you make it; Save keeps it."
     }
   ],
   "pages": [

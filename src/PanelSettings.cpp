@@ -1,9 +1,12 @@
 #include "PanelSettings.h"
 #include <RPS/Settings/Store.h>
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
 #include <format>
+#include <map>
+#include <memory>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
@@ -59,6 +62,53 @@ std::string text(float value) {
 std::string canonical(float value) {
     return settings::normalizeValue(settings::ValueType::Float,text(value)).value_or("0.0");
 }
+// DragonGlass.toml's store, kept open, and Mods Config's live values over it by "table.key".
+struct Live {
+    std::unique_ptr<settings::Store> store;
+    std::map<std::string,std::string,std::less<>> previews;
+};
+Live& live() {static Live value;return value;}
+std::string pathOf(std::string_view table,std::string_view key) {return std::format("{}.{}",table,key);}
+bool knownOption(std::string_view table,std::string_view key) {
+    if (table=="Panel" && (key=="Anchor" || key=="Style" || key=="Theme")) return true;
+    return std::ranges::any_of(kOptions,[&](const Option& option){return option.table==table && option.key==key;});
+}
+// An option's text: Mods Config's live value, else the file's.
+const std::string& valueText(std::string_view table,std::string_view key) {
+    auto& state=live();
+    if (const auto preview=state.previews.find(pathOf(table,key)); preview!=state.previews.end()) return preview->second;
+    return state.store->find(table,key)->value;
+}
+PanelSettings resolve() {
+    const PanelSettings defaults;
+    PanelSettings result;
+    if (!live().store) return result;
+    for (const auto& option:kOptions) {
+        const auto& value=valueText(option.table,option.key);
+        float parsed{};
+        const auto read=std::from_chars(value.data(),value.data()+value.size(),parsed);
+        if (read.ec!=std::errc{} || !std::isfinite(parsed) || parsed<option.low || parsed>option.high) {
+            spdlog::warn("Invalid {}.{}={}; using {} (range {} to {})",option.table,option.key,value,
+                defaults.*option.value,option.low,option.high);
+            continue;
+        }
+        result.*option.value=parsed;
+    }
+    const auto& style=valueText("Panel","Style");
+    if (style=="1" || style=="2") result.style=static_cast<PanelStyle>(style[0]-'0');
+    else spdlog::warn("Invalid Panel.Style={}; using 1 (Pip-Boy)",style);
+    const auto& theme=valueText("Panel","Theme");
+    if (theme=="1" || theme=="2") result.theme=static_cast<PanelTheme>(theme[0]-'0');
+    else spdlog::warn("Invalid Panel.Theme={}; using 1 (New Vegas)",theme);
+    const auto& anchor=valueText("Panel","Anchor");
+    if (anchor=="1" || anchor=="2") result.anchor=static_cast<PanelAnchorMode>(anchor[0]-'0');
+    else spdlog::warn("Invalid Panel.Anchor={}; using 1 (NPC)",anchor);
+    return result;
+}
+void logStore(const settings::Store& store) {
+    for (const auto& notice:store.notices()) spdlog::info("{}",notice);
+    for (const auto& message:store.messages()) spdlog::warn("{}",message);
+}
 }
 
 PanelSettings loadPanelSettings(const std::filesystem::path& path) {
@@ -86,37 +136,41 @@ PanelSettings loadPanelSettings(const std::filesystem::path& path) {
         "2 = Obsidian: black volcanic glass with a violet depth, faceted corners and a gloss.\n"
         "The text faces and size stay those of RPS UI Framework's theme.",
         settings::Group::Player,settings::ValueType::Integer,"1"});
-    settings::Store store({directory,"DragonGlass",path.filename().string(),{},
+    auto store=std::make_unique<settings::Store>(settings::Files{directory,"DragonGlass",path.filename().string(),{},
         "## DragonGlass.toml - DragonGlass settings\n"
-        "## Restart the game after editing. Offsets and width are in game-world meters; angles are in degrees.\n"
+        "## Change them on DragonGlass's page in Mods Config FO4 VR, where each change shows at once, or edit\n"
+        "## this file and restart. Offsets and width are in game-world meters; angles are in degrees.\n"
         "## Panel Anchor chooses whether the panel stands beside the NPC or follows you.\n"
         "## Each option has its help above it. When the mod starts it adds new options with their defaults and\n"
         "## rewrites its help lines (##). Your own notes are kept when they start with a single # above an option.\n",{}},
         std::move(definitions));
-    store.load(true);
-    for (const auto& notice:store.notices()) spdlog::info("{}",notice);
-    for (const auto& message:store.messages()) spdlog::warn("{}",message);
-    PanelSettings result;
-    for (const auto& option:kOptions) {
-        const auto& value=store.find(option.table,option.key)->value;
-        float parsed{};
-        const auto read=std::from_chars(value.data(),value.data()+value.size(),parsed);
-        if (read.ec!=std::errc{} || !std::isfinite(parsed) || parsed<option.low || parsed>option.high) {
-            spdlog::warn("Invalid {}.{}={}; using {} (range {} to {})",option.table,option.key,value,
-                defaults.*option.value,option.low,option.high);
-            continue;
-        }
-        result.*option.value=parsed;
-    }
-    const auto& style=store.find("Panel","Style")->value;
-    if (style=="1" || style=="2") result.style=static_cast<PanelStyle>(style[0]-'0');
-    else spdlog::warn("Invalid Panel.Style={}; using 1 (Pip-Boy)",style);
-    const auto& theme=store.find("Panel","Theme")->value;
-    if (theme=="1" || theme=="2") result.theme=static_cast<PanelTheme>(theme[0]-'0');
-    else spdlog::warn("Invalid Panel.Theme={}; using 1 (New Vegas)",theme);
-    const auto& anchor=store.find("Panel","Anchor")->value;
-    if (anchor=="1" || anchor=="2") result.anchor=static_cast<PanelAnchorMode>(anchor[0]-'0');
-    else spdlog::warn("Invalid Panel.Anchor={}; using 1 (NPC)",anchor);
-    return result;
+    store->load(true);
+    logStore(*store);
+    auto& state=live();
+    state.store=std::move(store);
+    state.previews.clear();
+    return resolve();
+}
+
+PanelSettings currentPanelSettings() {return resolve();}
+
+bool previewPanelSetting(std::string_view table,std::string_view key,std::string value) {
+    if (!live().store || !knownOption(table,key)) return false;
+    live().previews[pathOf(table,key)]=std::move(value);
+    return true;
+}
+
+void discardPanelSetting(std::string_view table,std::string_view key) {
+    if (const auto found=live().previews.find(pathOf(table,key)); found!=live().previews.end()) live().previews.erase(found);
+}
+
+void clearPanelPreviews() {live().previews.clear();}
+
+void reloadPanelSettings() {
+    auto& state=live();
+    state.previews.clear();
+    if (!state.store) return;
+    state.store->load(false);
+    logStore(*state.store);
 }
 }

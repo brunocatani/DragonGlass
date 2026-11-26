@@ -2,6 +2,7 @@
 #include "Runtime.h"
 #include "NativeDialogue.h"
 #include "DialogueStyle.h"
+#include "ModsConfigClient.h"
 #include "PanelSettings.h"
 #include "XdiFramework.h"
 #include <ShlObj.h>
@@ -38,6 +39,7 @@ void onMessage(F4SE::MessagingInterface::Message* message) noexcept {
     try {
         if (!message) return;
         switch (message->type) {
+        case F4SE::MessagingInterface::kPostLoad: dg::mods_config_client::connect(); break;
         case F4SE::MessagingInterface::kPreLoadGame: dg::beginLoad(); break;
         case F4SE::MessagingInterface::kPostLoadGame: dg::finishLoad(message->data!=nullptr); break;
         case F4SE::MessagingInterface::kNewGame: dg::beginLoad();dg::finishLoad(true);break;

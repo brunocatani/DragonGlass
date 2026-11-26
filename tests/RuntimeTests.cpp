@@ -17,6 +17,7 @@ bool rawButton(unsigned,unsigned) noexcept {return false;}
 bool captureHost(unsigned hand,bool active,bool,bool stick) noexcept {captured[hand]=active;stickCaptured[hand]=active && stick;return true;}
 void beginHostFrame() noexcept {}
 void endHostFrame() noexcept {}
+bool headPosition(float (&)[3]) noexcept {return false;}
 }
 namespace rpsui::render::SceneDepthCapture {
 void SetCaptureRequested(bool) noexcept {}

@@ -39,6 +39,8 @@ struct Entry {
     bool closing{},leaveRequested{},stopRequested{},needsRefresh{true};
     // Ended because the player chose another NPC; that NPC may be greeted again.
     bool switched{};
+    // A placement setting changed: the panel is placed again at the next observation.
+    bool replace{};
 };
 struct State {
     const rpsui::api::framework::Api* api{};
@@ -190,7 +192,10 @@ Entry* adopt(const native::Observation& observed) {
     std::snprintf(registration.displayName,sizeof(registration.displayName),"Dialogue %08X",observed.identity.actorId);
     value->view->describe(registration);
     registration.defaultPhysicalWidth=s.panelSettings.panelWidthMeters()*unitsPerMeter;
-    registration.minimumPhysicalWidth=registration.maximumPhysicalWidth=registration.defaultPhysicalWidth;
+    // Any width the settings allow, so a live change of Width reaches the open panel; FixedSize
+    // keeps the player from resizing it.
+    registration.minimumPhysicalWidth=minimumPanelWidthMeters*unitsPerMeter;
+    registration.maximumPhysicalWidth=maximumPanelWidthMeters*unitsPerMeter;
     registration.flags=static_cast<unsigned>(rpsui::api::framework::PanelFlag::Transparent)|
         static_cast<unsigned>(rpsui::api::framework::PanelFlag::FixedSize);
     registration.sortOrder=100;
@@ -456,6 +461,13 @@ void tick(const rpsui::api::input::Frame& frame) {
     for (auto& value:s.entries) {
         if (value->closing) continue;
         const auto observation=native::observe(value->identity);
+        if (observation && value->replace) {
+            PanelAnchor placed;
+            const bool ok=s.panelSettings.anchor==PanelAnchorMode::Player ?
+                s.head && placed.initializeFollow(*s.head,observation->npcPosition,observation->playerPosition,s.panelSettings) :
+                placed.initialize(observation->npcPosition,observation->playerPosition,s.panelSettings);
+            if (ok) {value->anchor=placed;value->replace=false;}
+        }
         if (!observation) {
             value->stopRequested=true;value->leaveRequested=true;
         } else value->anchor.follow(s.head?&*s.head:nullptr,observation->playerPosition,elapsed);
@@ -595,8 +607,20 @@ void RPSUI_CALL onFrame(const rpsui::api::input::Frame* frame,void*) noexcept {
 }
 }
 void configurePanel(const PanelSettings& settings) {
-    // Written before subscription; callbacks only read these immutable values.
-    if (!state().subscription) state().panelSettings=settings;
+    // Game thread: at startup, and for each Mods Config change, preview, Save or Discard; the input
+    // callback reads the settings on the same thread. Open panels take the look at once and are
+    // placed again when a placement setting changed.
+    auto& s=state();
+    auto before=s.panelSettings;
+    before.style=settings.style;before.theme=settings.theme;
+    before.leaveDistanceMeters=settings.leaveDistanceMeters;before.gazeAngleDegrees=settings.gazeAngleDegrees;
+    const bool placementChanged=!(before==settings);
+    s.panelSettings=settings;
+    for (auto& value:s.entries) {
+        if (value->closing) continue;
+        value->view->setStyle(settings.style);value->view->setTheme(settings.theme);
+        value->replace|=placementChanged;
+    }
 }
 bool startRuntime() {
     auto& s=state();

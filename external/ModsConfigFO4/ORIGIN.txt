@@ -1,0 +1,6 @@
+Mods Config FO4 VR native API client header, by ArthurHub.
+https://github.com/ArthurHub/F4VR-Mods-Config
+Commit: afcff93b5261dc63c195cbc35ea91f9408c8558a (v1.1.0, src/api/ModsConfigFO4Api.h)
+GPL-3.0; see LICENSE.
+Copied as is, as Mods Config asks of every client: refresh it from Mods Config's src/api/ when its API grows,
+never edit it.
